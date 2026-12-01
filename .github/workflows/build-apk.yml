@@ -51,16 +51,41 @@ jobs:
             fi
           fi
 
+      - name: Compute App Version
+        id: app_version
+        run: |
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
       - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: >
+          gradle :app:assembleDebug --no-daemon --stacktrace
+          -PciVersionCode=${{ steps.app_version.outputs.version_code }}
+          -PciVersionName=${{ steps.app_version.outputs.version_name }}
 
-      - name: Copy APK to friendly filename
-        run: cp app/build/outputs/apk/debug/app-debug.apk Wag-Seyum-School.apk
+      - name: Package APK & Update Metadata
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Wag-Seyum-School.apk
+          APK_SIZE=$(stat -c%s Wag-Seyum-School.apk)
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          REPO_SLUG="${{ github.repository }}"
+          cat <<EOF > app-update.json
+          {
+            "versionCode": ${{ steps.app_version.outputs.version_code }},
+            "versionName": "${{ steps.app_version.outputs.version_name }}",
+            "apkUrl": "https://github.com/${REPO_SLUG}/releases/download/latest-apk/Wag-Seyum-School.apk",
+            "apkSizeBytes": ${APK_SIZE},
+            "publishedAt": "${PUBLISHED_AT}",
+            "releaseNotes": "Wag Seyum School v${{ steps.app_version.outputs.version_name }} update"
+          }
+          EOF
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -75,6 +100,11 @@ jobs:
         with:
           tag_name: latest-apk
           name: Wag Seyum School (Latest APK)
-          body: Direct installable Android APK for Wag Seyum Admasu Wosen School.
-          files: Wag-Seyum-School.apk
+          body: |
+            Direct installable Android APK for Wag Seyum Admasu Wosen School.
+            Latest Version: v${{ steps.app_version.outputs.version_name }} (Build ${{ steps.app_version.outputs.version_code }})
+            <!-- VERSION_CODE=${{ steps.app_version.outputs.version_code }};VERSION_NAME=${{ steps.app_version.outputs.version_name }} -->
+          files: |
+            Wag-Seyum-School.apk
+            app-update.json
           overwrite_files: true

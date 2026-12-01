@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -85,6 +86,10 @@ import com.example.ui.AnnouncementMediaDownloadState
 import com.example.ui.components.AnnouncementFullScreenImageDialog
 import com.example.ui.components.AnnouncementPhotoAttachment
 import com.example.ui.components.AnnouncementVoicePlayerBar
+import com.example.ui.components.AppUpdateDialog
+import com.example.util.AppUpdateStatus
+import com.example.util.AppUpdateUiState
+import com.example.util.AppUpdater
 import com.example.util.UiPerformanceUtils
 import com.example.util.VoicePlayerManager
 import com.example.util.rememberFileExists
@@ -111,6 +116,12 @@ fun HomeScreen(
     onNavigateToNotes: () -> Unit = {},
     onNavigateToAdmin: () -> Unit,
     onTestNotification: () -> Unit,
+    appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+    onCheckAppUpdate: () -> Unit = {},
+    onStartAppUpdateDownload: () -> Unit = {},
+    onInstallAppUpdate: () -> Unit = {},
+    onOpenInstallPermissionSettings: () -> Unit = {},
+    onDismissAppUpdateDialog: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onBack: () -> Unit = {}
 ) {
@@ -152,6 +163,15 @@ fun HomeScreen(
     AnnouncementFullScreenImageDialog(
         localFilePath = previewLocalPhotoPath,
         onDismiss = { previewLocalPhotoPath = null }
+    )
+
+    AppUpdateDialog(
+        updateState = appUpdateState,
+        onRetryCheck = onCheckAppUpdate,
+        onStartDownload = onStartAppUpdateDownload,
+        onOpenPermissionSettings = onOpenInstallPermissionSettings,
+        onInstallNow = onInstallAppUpdate,
+        onDismiss = onDismissAppUpdateDialog
     )
 
     val recentAnnouncements = remember(announcements) { announcements.take(3) }
@@ -289,6 +309,94 @@ fun HomeScreen(
         }
 
         // ==========================================
+        // 1B. OPTIONAL TOP NEW-APP-UPDATE BANNER (Shown automatically when a newer release exists on GitHub)
+        // ==========================================
+        val availableUpdateRelease = appUpdateState.badgeRelease
+        if (availableUpdateRelease != null) {
+            item(key = "app_update_top_banner", contentType = "banner") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onCheckAppUpdate() }
+                        .testTag("home_update_available_banner"),
+                    shape = RoundedCornerShape(16.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.72f) else Color(0xFFE0F2FE)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.2.dp,
+                        Color(0xFF0284C7).copy(alpha = 0.55f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFF0284C7).copy(alpha = 0.18f),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = appLanguage.pick(
+                                        "🆕 አዲስ የአፕ Update አለ (v${availableUpdateRelease.versionName})",
+                                        "🆕 New App Update Available (v${availableUpdateRelease.versionName})"
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = if (isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+                                )
+                                Text(
+                                    text = appLanguage.pick(
+                                        "ከቤትዎ ሆነው ቀጥታ ለማዘመን እዚህ ይንኩ",
+                                        "Tap here to download & update directly"
+                                    ),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF0284C7)
+                        ) {
+                            Text(
+                                text = appLanguage.pick("አፕዴት", "Update"),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==========================================
         // 2. NAVIGATION GRID (Vibrant 3D Cards + Admin Portal)
         // ==========================================
         item(key = "navigation_grid", contentType = "nav_grid") {
@@ -400,6 +508,14 @@ fun HomeScreen(
                     testTag = "menu_admin",
                     isDark = isDark,
                     onClick = onNavigateToAdmin
+                )
+
+                AppUpdateWideCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    updateState = appUpdateState,
+                    appLanguage = appLanguage,
+                    isDark = isDark,
+                    onClick = onCheckAppUpdate
                 )
             }
         }
@@ -1101,3 +1217,158 @@ fun AdminPortalWideCard(
     }
 }
 
+// ==========================================
+// 3D Elevated Full-Width In-App Update Card (GitHub Releases 1%-100%)
+// ==========================================
+@Composable
+fun AppUpdateWideCard(
+    modifier: Modifier = Modifier,
+    updateState: AppUpdateUiState,
+    appLanguage: AppLanguage = LocalAppLanguage.current,
+    isDark: Boolean = false,
+    onClick: () -> Unit
+) {
+    val hasAvailable = updateState.badgeRelease != null
+    val status = updateState.status
+    val accentColor = if (hasAvailable) Color(0xFF0284C7) else Color(0xFF059669)
+    val cardSurface = if (isDark) Color(0xFF1E293B) else Color(0xFFFFFFFF)
+    val cardBorder = if (hasAvailable) {
+        accentColor.copy(alpha = 0.60f)
+    } else if (isDark) {
+        accentColor.copy(alpha = 0.40f)
+    } else {
+        accentColor.copy(alpha = 0.28f)
+    }
+
+    val ctx = LocalContext.current
+    val currentVer = remember(ctx) { AppUpdater.getCurrentVersionInfo(ctx).second }
+    val tagText = when (status) {
+        is AppUpdateStatus.Downloading -> "${status.progressPercent}%"
+        is AppUpdateStatus.ReadyToInstall -> appLanguage.pick("ለመጫን ዝግጁ", "Install")
+        else -> if (hasAvailable) {
+            appLanguage.pick("አዲስ Update!", "New v${updateState.badgeRelease?.versionName}")
+        } else {
+            "v$currentVer"
+        }
+    }
+
+    val subtitleText = when (status) {
+        is AppUpdateStatus.Downloading -> appLanguage.pick(
+            "በማውረድ ላይ (${status.progressPercent}%) • እባክዎ ይጠብቁ",
+            "Downloading (${status.progressPercent}%) • Please wait"
+        )
+        is AppUpdateStatus.ReadyToInstall -> appLanguage.pick(
+            "100% ወርዷል — ለመጫን እዚህ ይንኩ",
+            "100% downloaded — tap to install"
+        )
+        else -> if (hasAvailable) {
+            appLanguage.pick(
+                "አዲስ ስሪት (v${updateState.badgeRelease?.versionName}) ተለቋል — ለማዘመን ይንኩ",
+                "New release v${updateState.badgeRelease?.versionName} ready — tap to update"
+            )
+        } else {
+            appLanguage.pick(
+                "አዲስ የአፕ ስሪት መኖሩን በቀጥታ ከGitHub ያረጋግጡ",
+                "Check & download app updates directly from home"
+            )
+        }
+    }
+
+    Card(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .testTag("menu_app_update"),
+        shape = RoundedCornerShape(16.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        colors = CardDefaults.cardColors(containerColor = cardSurface),
+        border = androidx.compose.foundation.BorderStroke(if (hasAvailable) 1.5.dp else 1.dp, cardBorder)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 9.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(accentColor, RoundedCornerShape(10.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdate,
+                        contentDescription = appLanguage.pick("አፑን አፕዴት አድርግ", "Update App"),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = appLanguage.pick("አፑን አፕዴት አድርግ", "Update App"),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = accentColor.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                accentColor.copy(alpha = 0.35f)
+                            )
+                        ) {
+                            Text(
+                                text = tagText,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = subtitleText,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

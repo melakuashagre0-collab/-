@@ -11,10 +11,16 @@ import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentNoteEntity
 import com.example.notification.NotificationHelper
 import com.example.util.UiPerformanceUtils
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -24,6 +30,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class ExampleRobolectricTest {
+
+  @get:Rule
+  val composeRule = createComposeRule()
 
   @Test
   fun `read string from context`() {
@@ -796,6 +805,102 @@ class ExampleRobolectricTest {
       com.example.data.remote.SupabaseSyncService.baseUrlOverride = null
       server.stop()
     }
+  }
+
+  @Test
+  fun `verify AppUpdater parses GitHub metadata compares versions validates APK and renders 1-100 dialog`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+
+    // 1. Direct app-update.json parsing
+    val metaJson = """
+      {
+        "versionCode": 108,
+        "versionName": "1.0.8",
+        "apkUrl": "https://github.com/melakuashagre0-collab/-/releases/download/latest-apk/Wag-Seyum-School.apk",
+        "apkSizeBytes": 18874368,
+        "publishedAt": "2026-12-01T15:00:00Z",
+        "releaseNotes": "Wag Seyum School v1.0.8 update"
+      }
+    """.trimIndent()
+    val parsedMeta = com.example.util.AppUpdater.parseUpdateJson(metaJson)!!
+    assertEquals(108, parsedMeta.versionCode)
+    assertEquals("1.0.8", parsedMeta.versionName)
+    assertEquals(18874368L, parsedMeta.apkSizeBytes)
+    assertTrue(com.example.util.AppUpdater.isNewerVersion(parsedMeta.versionCode, 2))
+    assertEquals(false, com.example.util.AppUpdater.isNewerVersion(108, 108))
+
+    // 2. Fallback GitHub Release API body + assets parsing
+    val apiJson = """
+      {
+        "body": "Latest Version: v1.0.9\n<!-- VERSION_CODE=109;VERSION_NAME=1.0.9 -->",
+        "published_at": "2026-12-01T15:10:00Z",
+        "assets": [
+          {
+            "name": "Wag-Seyum-School.apk",
+            "size": 20971520,
+            "browser_download_url": "https://github.com/melakuashagre0-collab/-/releases/download/latest-apk/Wag-Seyum-School.apk"
+          }
+        ]
+      }
+    """.trimIndent()
+    val parsedApi = com.example.util.AppUpdater.parseGitHubReleaseApiJson(apiJson)!!
+    assertEquals(109, parsedApi.versionCode)
+    assertEquals("1.0.9", parsedApi.versionName)
+    assertEquals(20971520L, parsedApi.apkSizeBytes)
+
+    // 3. APK integrity check rejects tiny/corrupt payloads and accepts valid ZIP/APK magic header >= 1MB
+    val badApk = java.io.File(app.cacheDir, "corrupt_update.apk").apply {
+      writeText("<html>Not Found</html>")
+    }
+    assertEquals(false, com.example.util.AppUpdater.isValidApkFile(badApk))
+    badApk.delete()
+
+    val validApk = java.io.File(app.cacheDir, "valid_update.apk")
+    java.io.RandomAccessFile(validApk, "rw").use { raf ->
+      raf.setLength(1_100_000L)
+      raf.seek(0L)
+      raf.write(byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+    }
+    assertTrue(com.example.util.AppUpdater.isValidApkFile(validApk))
+    validApk.delete()
+
+    // 4. HomeScreen shows Update App card + top banner when update is available and 1-100% progress dialog
+    var checkClicked = false
+    val showDialog = androidx.compose.runtime.mutableStateOf(false)
+    val updateUiState = com.example.util.AppUpdateUiState(
+      status = com.example.util.AppUpdateStatus.Downloading(
+        release = parsedMeta,
+        progressPercent = 47,
+        downloadedMb = "8.5 MB",
+        totalMb = "18.0 MB"
+      ),
+      showDialog = false,
+      badgeRelease = parsedMeta
+    )
+    composeRule.setContent {
+      val effectiveState = updateUiState.copy(showDialog = showDialog.value)
+      com.example.ui.screens.HomeScreen(
+        announcements = emptyList(),
+        appUpdateState = effectiveState,
+        onCheckAppUpdate = {
+          checkClicked = true
+          showDialog.value = true
+        },
+        onStartAppUpdateDownload = {},
+        onNavigateToGrades = {},
+        onNavigateToAnnouncements = {},
+        onNavigateToRules = {},
+        onNavigateToBooks = {},
+        onNavigateToAdmin = {},
+        onTestNotification = {}
+      )
+    }
+    composeRule.onNodeWithTag("home_update_available_banner").assertExists()
+    composeRule.onNodeWithTag("menu_app_update").performScrollTo().performClick()
+    assertTrue(checkClicked)
+    composeRule.onNodeWithTag("app_update_dialog").assertExists()
+    composeRule.onNodeWithTag("update_progress_percent").assertTextEquals("47%")
+    composeRule.onNodeWithTag("update_progress_bar").assertExists()
   }
 }
 

@@ -17,11 +17,16 @@ import com.example.notification.FcmHelper
 import com.example.notification.NotificationHelper
 import android.util.Log
 import android.net.Uri
+import com.example.util.AppUpdateStatus
+import com.example.util.AppUpdateUiState
+import com.example.util.AppUpdater
 import com.example.util.ImageHelper
 import com.example.util.NetworkMonitor
 import com.example.util.PdfHelper
 import com.example.util.UiPerformanceUtils
+import com.example.util.UpdateCheckOutcome
 import com.example.util.VoiceHelper
+import kotlinx.coroutines.Job
 import java.io.File
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +145,20 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _downloadProgressMap = MutableStateFlow<Map<String, DownloadProgressState>>(emptyMap())
     val downloadProgressMap: StateFlow<Map<String, DownloadProgressState>> = _downloadProgressMap.asStateFlow()
+
+    private val initialAppVersion = AppUpdater.getCurrentVersionInfo(application)
+    private val _appUpdateState = MutableStateFlow(
+        AppUpdateUiState(
+            status = AppUpdateStatus.Idle(
+                currentVersionName = initialAppVersion.second,
+                currentVersionCode = initialAppVersion.first
+            ),
+            showDialog = false
+        )
+    )
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
+    private var appUpdateJob: Job? = null
 
     private val themePrefs = application.getSharedPreferences("school_theme_prefs", Context.MODE_PRIVATE)
 
@@ -287,6 +306,11 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                         syncStudents = localCount < 1761
                     )
                 } catch (_: Exception) {}
+
+                // Silent non-blocking check for newer GitHub APK release
+                try {
+                    checkForAppUpdateInternal(silent = true)
+                } catch (_: Exception) {}
             }
 
             // Silent background check every 60s when online so student phones get push notifications for new admin posts
@@ -306,6 +330,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        appUpdateJob?.cancel()
         networkMonitor.unregister()
         super.onCleared()
     }
@@ -1763,6 +1788,236 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             dao.deleteNoteById(id)
             emitToast("🗑️ ማስታወሻው ተሰርዟል።")
         }
+    }
+
+    // ================= IN-APP GITHUB APK UPDATER =================
+    fun checkForAppUpdate(silent: Boolean = false) {
+        val currentStatus = _appUpdateState.value.status
+        if (currentStatus is AppUpdateStatus.Downloading) {
+            if (!silent) {
+                _appUpdateState.value = _appUpdateState.value.copy(showDialog = true)
+            }
+            return
+        }
+        if (currentStatus is AppUpdateStatus.ReadyToInstall && File(currentStatus.apkFilePath).exists()) {
+            if (!silent) {
+                val canInstall = AppUpdater.canInstallPackages(getApplication())
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    status = currentStatus.copy(needsUnknownSourcePermission = !canInstall),
+                    showDialog = true
+                )
+            }
+            return
+        }
+
+        appUpdateJob?.cancel()
+        appUpdateJob = viewModelScope.launch {
+            checkForAppUpdateInternal(silent = silent)
+        }
+    }
+
+    private suspend fun checkForAppUpdateInternal(silent: Boolean) {
+        val appContext = getApplication<Application>()
+        if (!silent) {
+            _appUpdateState.value = _appUpdateState.value.copy(
+                status = AppUpdateStatus.Checking,
+                showDialog = true
+            )
+        }
+
+        when (val outcome = AppUpdater.checkForUpdate(appContext)) {
+            is UpdateCheckOutcome.Available -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    status = if (!silent || _appUpdateState.value.showDialog) {
+                        AppUpdateStatus.UpdateAvailable(
+                            release = outcome.release,
+                            currentVersionName = outcome.currentVersionName,
+                            currentVersionCode = outcome.currentVersionCode
+                        )
+                    } else {
+                        AppUpdateStatus.Idle(
+                            currentVersionName = outcome.currentVersionName,
+                            currentVersionCode = outcome.currentVersionCode,
+                            availableRelease = outcome.release
+                        )
+                    },
+                    showDialog = !silent || _appUpdateState.value.showDialog,
+                    badgeRelease = outcome.release
+                )
+            }
+
+            is UpdateCheckOutcome.UpToDate -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    status = if (!silent) {
+                        AppUpdateStatus.UpToDate(
+                            currentVersionName = outcome.currentVersionName,
+                            currentVersionCode = outcome.currentVersionCode
+                        )
+                    } else {
+                        AppUpdateStatus.Idle(
+                            currentVersionName = outcome.currentVersionName,
+                            currentVersionCode = outcome.currentVersionCode,
+                            availableRelease = null
+                        )
+                    },
+                    showDialog = !silent,
+                    badgeRelease = null
+                )
+            }
+
+            is UpdateCheckOutcome.Failure -> {
+                if (!silent) {
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        status = AppUpdateStatus.Error(
+                            messageAm = outcome.messageAm,
+                            messageEn = outcome.messageEn
+                        ),
+                        showDialog = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun startAppUpdateDownload(context: Context) {
+        val current = _appUpdateState.value
+        val release = when (val s = current.status) {
+            is AppUpdateStatus.UpdateAvailable -> s.release
+            is AppUpdateStatus.Idle -> s.availableRelease ?: current.badgeRelease
+            else -> current.badgeRelease
+        } ?: run {
+            checkForAppUpdate(silent = false)
+            return
+        }
+
+        if (!SupabaseSyncService.isNetworkAvailable(context)) {
+            _appUpdateState.value = current.copy(
+                status = AppUpdateStatus.Error(
+                    messageAm = "ኢንተርኔት የለም። እባክዎ ዳታ ወይም Wi‑Fi ያብሩና እንደገና ይሞክሩ።",
+                    messageEn = "No internet connection. Please turn on mobile data or Wi-Fi and retry."
+                ),
+                showDialog = true
+            )
+            return
+        }
+
+        appUpdateJob?.cancel()
+        appUpdateJob = viewModelScope.launch {
+            val totalFormatted = AppUpdater.formatSizeMb(release.apkSizeBytes)
+            _appUpdateState.value = _appUpdateState.value.copy(
+                status = AppUpdateStatus.Downloading(
+                    release = release,
+                    progressPercent = 1,
+                    downloadedMb = "0.0 MB",
+                    totalMb = totalFormatted
+                ),
+                showDialog = true
+            )
+
+            val result = AppUpdater.downloadApk(context, release) { percent, downloaded, total ->
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    status = AppUpdateStatus.Downloading(
+                        release = release,
+                        progressPercent = percent,
+                        downloadedMb = AppUpdater.formatSizeMb(downloaded),
+                        totalMb = AppUpdater.formatSizeMb(total)
+                    ),
+                    showDialog = true
+                )
+            }
+
+            result.onSuccess { apkFile ->
+                val canInstall = AppUpdater.canInstallPackages(context)
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    status = AppUpdateStatus.ReadyToInstall(
+                        release = release,
+                        apkFilePath = apkFile.absolutePath,
+                        needsUnknownSourcePermission = !canInstall
+                    ),
+                    showDialog = true,
+                    badgeRelease = release
+                )
+                if (canInstall) {
+                    AppUpdater.launchApkInstaller(context, apkFile)
+                }
+            }.onFailure { err ->
+                Log.e("SchoolViewModel", "App update download failed: ${err.message}", err)
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    status = AppUpdateStatus.Error(
+                        messageAm = "አፑን ማውረድ አልተቻለም። እባክዎ ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።",
+                        messageEn = "Could not download the update. Please check your connection and try again."
+                    ),
+                    showDialog = true
+                )
+            }
+        }
+    }
+
+    fun installDownloadedUpdate(context: Context) {
+        val status = _appUpdateState.value.status
+        if (status !is AppUpdateStatus.ReadyToInstall) return
+        val apkFile = File(status.apkFilePath)
+        if (!AppUpdater.isValidApkFile(apkFile)) {
+            _appUpdateState.value = _appUpdateState.value.copy(
+                status = AppUpdateStatus.Error(
+                    messageAm = "የወረደው ፋይል አልተገኘም። እባክዎ እንደገና ያውርዱ።",
+                    messageEn = "Downloaded APK file is missing. Please download again."
+                ),
+                showDialog = true
+            )
+            return
+        }
+
+        if (!AppUpdater.canInstallPackages(context)) {
+            _appUpdateState.value = _appUpdateState.value.copy(
+                status = status.copy(needsUnknownSourcePermission = true),
+                showDialog = true
+            )
+            AppUpdater.openUnknownSourcesSettings(context)
+        } else {
+            _appUpdateState.value = _appUpdateState.value.copy(
+                status = status.copy(needsUnknownSourcePermission = false),
+                showDialog = true
+            )
+            if (!AppUpdater.launchApkInstaller(context, apkFile)) {
+                emitToast("የስልኩን መጫኛ መክፈት አልተቻለም።")
+            }
+        }
+    }
+
+    fun onResumeCheckPendingInstall(context: Context) {
+        val current = _appUpdateState.value
+        val status = current.status
+        if (status is AppUpdateStatus.ReadyToInstall && status.needsUnknownSourcePermission) {
+            if (AppUpdater.canInstallPackages(context)) {
+                val apkFile = File(status.apkFilePath)
+                if (AppUpdater.isValidApkFile(apkFile)) {
+                    _appUpdateState.value = current.copy(
+                        status = status.copy(needsUnknownSourcePermission = false),
+                        showDialog = true
+                    )
+                    AppUpdater.launchApkInstaller(context, apkFile)
+                }
+            }
+        }
+    }
+
+    fun dismissAppUpdateDialog() {
+        val current = _appUpdateState.value
+        if (current.status is AppUpdateStatus.Downloading) return
+        val (code, name) = AppUpdater.getCurrentVersionInfo(getApplication())
+        _appUpdateState.value = current.copy(
+            status = if (current.status is AppUpdateStatus.ReadyToInstall) {
+                current.status
+            } else {
+                AppUpdateStatus.Idle(
+                    currentVersionName = name,
+                    currentVersionCode = code,
+                    availableRelease = current.badgeRelease
+                )
+            },
+            showDialog = false
+        )
     }
 }
 

@@ -22,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.notification.NotificationHelper
 import com.example.ui.SchoolViewModel
@@ -267,6 +271,21 @@ fun MainAppContent(
                     val announcements by viewModel.allAnnouncements.collectAsStateWithLifecycle()
                     val photoDownloadMap by viewModel.photoDownloadProgressMap.collectAsStateWithLifecycle()
                     val voiceDownloadMap by viewModel.voiceDownloadProgressMap.collectAsStateWithLifecycle()
+                    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    DisposableEffect(lifecycleOwner, context) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                viewModel.onResumeCheckPendingInstall(context)
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose {
+                            lifecycleOwner.lifecycle.removeObserver(observer)
+                        }
+                    }
+
                     HomeScreen(
                         announcements = announcements,
                         photoDownloadProgressMap = photoDownloadMap,
@@ -291,6 +310,14 @@ fun MainAppContent(
                         onNavigateToNotes = { viewModel.navigateFromUi(Screen.Notes) },
                         onNavigateToAdmin = { viewModel.navigateFromUi(Screen.AdminDashboard) },
                         onTestNotification = { viewModel.testInstantNotification(context) },
+                        appUpdateState = appUpdateState,
+                        onCheckAppUpdate = { viewModel.checkForAppUpdate(silent = false) },
+                        onStartAppUpdateDownload = { viewModel.startAppUpdateDownload(context) },
+                        onInstallAppUpdate = { viewModel.installDownloadedUpdate(context) },
+                        onOpenInstallPermissionSettings = {
+                            com.example.util.AppUpdater.openUnknownSourcesSettings(context)
+                        },
+                        onDismissAppUpdateDialog = { viewModel.dismissAppUpdateDialog() },
                         onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
                         onBack = { viewModel.goBackFromUi() }
                     )
