@@ -527,9 +527,10 @@ fun HomeScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier.weight(0.9f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -538,22 +539,35 @@ fun HomeScreen(
                         text = appLanguage.pick("የቅርብ ጊዜ ማስታወቂያዎች", "Recent Announcements"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                    modifier = Modifier.clickable { onNavigateToAnnouncements() }
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1.1f, fill = false)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onNavigateToAnnouncements() }
+                        .testTag("home_view_all_announcements_btn")
                 ) {
                     Text(
-                        text = appLanguage.pick("ሁሉንም እይ →", "View All →"),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = appLanguage.pick(
+                            "ሁሉን ማስታወቂያ ይህንን ነክተው ይመልከቱ",
+                            "Tap here to view all announcements →"
+                        ),
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
             }
