@@ -1,0 +1,1769 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.SchoolDatabase
+import com.example.data.model.AdminUserEntity
+import com.example.data.model.AnnouncementEntity
+import com.example.data.model.SchoolRuleEntity
+import com.example.data.model.StudentEntity
+import com.example.data.model.StudentNoteEntity
+import com.example.data.model.TextbookEntity
+import com.example.data.model.UsefulLinkEntity
+import com.example.data.remote.SupabaseSyncService
+import com.example.notification.FcmHelper
+import com.example.notification.NotificationHelper
+import android.util.Log
+import android.net.Uri
+import com.example.util.ImageHelper
+import com.example.util.NetworkMonitor
+import com.example.util.PdfHelper
+import com.example.util.UiPerformanceUtils
+import com.example.util.VoiceHelper
+import java.io.File
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+sealed class Screen {
+    data object Welcome : Screen()
+    data object Home : Screen()
+    data object Grades : Screen()
+    data class Sections(val grade: String) : Screen()
+    data class Students(val grade: String, val section: String) : Screen()
+    data object Announcements : Screen()
+    data object Rules : Screen()
+    data object UsefulLinks : Screen()
+    data object Notes : Screen()
+    data object AdminLogin : Screen()
+    data object AdminDashboard : Screen()
+    data object BooksGrades : Screen()
+    data class BooksList(val grade: String) : Screen()
+    data class PdfReader(
+        val bookId: String,
+        val title: String,
+        val filePath: String,
+        val returnGrade: String,
+        val returnToRules: Boolean = false
+    ) : Screen()
+}
+
+@Immutable
+data class UploadProgressState(
+    val isUploading: Boolean = false,
+    val bookTitle: String = "",
+    val progressPercent: Int = 0, // 1 to 100
+    val uploadedMbFormatted: String = "",
+    val totalMbFormatted: String = "",
+    val statusMessage: String = "",
+    val isCompleted: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@Immutable
+data class AnnouncementUploadProgressState(
+    val isUploading: Boolean = false,
+    val progressPercent: Int = 0, // 1 to 100
+    val statusMessage: String = "",
+    val isCompleted: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@Immutable
+data class AnnouncementMediaDownloadState(
+    val announcementId: String = "",
+    val isDownloading: Boolean = false,
+    val progressPercent: Int = 0, // 1 to 100
+    val isCompleted: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@Immutable
+data class DownloadProgressState(
+    val bookId: String = "",
+    val isDownloading: Boolean = false,
+    val progressPercent: Int = 0, // 1 to 100
+    val downloadedMbFormatted: String = "",
+    val totalMbFormatted: String = "",
+    val statusMessage: String = "",
+    val isCompleted: Boolean = false,
+    val errorMessage: String? = null
+)
+
+class SchoolViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val db = SchoolDatabase.getInstance(application)
+    private val dao = db.schoolDao()
+
+    private val networkMonitor = NetworkMonitor(application)
+
+    val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _currentScreen = MutableStateFlow<Screen>(Screen.Welcome)
+    val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
+
+    private val _isAdminLoggedIn = MutableStateFlow(false)
+    val isAdminLoggedIn: StateFlow<Boolean> = _isAdminLoggedIn.asStateFlow()
+
+    private val _toastEvent = MutableSharedFlow<String>()
+    val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
+
+    // Upload & Download Progress states
+    private val _uploadProgress = MutableStateFlow(UploadProgressState())
+    val uploadProgress: StateFlow<UploadProgressState> = _uploadProgress.asStateFlow()
+
+    private val _announcementUploadProgress = MutableStateFlow(AnnouncementUploadProgressState())
+    val announcementUploadProgress: StateFlow<AnnouncementUploadProgressState> = _announcementUploadProgress.asStateFlow()
+
+    private val _photoDownloadProgressMap = MutableStateFlow<Map<String, AnnouncementMediaDownloadState>>(emptyMap())
+    val photoDownloadProgressMap: StateFlow<Map<String, AnnouncementMediaDownloadState>> = _photoDownloadProgressMap.asStateFlow()
+
+    private val _voiceDownloadProgressMap = MutableStateFlow<Map<String, AnnouncementMediaDownloadState>>(emptyMap())
+    val voiceDownloadProgressMap: StateFlow<Map<String, AnnouncementMediaDownloadState>> = _voiceDownloadProgressMap.asStateFlow()
+
+    private val _downloadProgressMap = MutableStateFlow<Map<String, DownloadProgressState>>(emptyMap())
+    val downloadProgressMap: StateFlow<Map<String, DownloadProgressState>> = _downloadProgressMap.asStateFlow()
+
+    private val themePrefs = application.getSharedPreferences("school_theme_prefs", Context.MODE_PRIVATE)
+
+    private val _themeMode = MutableStateFlow(
+        try {
+            val saved = themePrefs.getString("theme_mode", com.example.ui.theme.ThemeMode.SYSTEM.name)
+            com.example.ui.theme.ThemeMode.valueOf(saved ?: com.example.ui.theme.ThemeMode.SYSTEM.name)
+        } catch (_: Exception) {
+            com.example.ui.theme.ThemeMode.SYSTEM
+        }
+    )
+    val themeMode: StateFlow<com.example.ui.theme.ThemeMode> = _themeMode.asStateFlow()
+
+    private val _appLanguage = MutableStateFlow(
+        try {
+            val saved = themePrefs.getString("app_language", com.example.ui.theme.AppLanguage.AMHARIC.name)
+            com.example.ui.theme.AppLanguage.valueOf(saved ?: com.example.ui.theme.AppLanguage.AMHARIC.name)
+        } catch (_: Exception) {
+            com.example.ui.theme.AppLanguage.AMHARIC
+        }
+    )
+    val appLanguage: StateFlow<com.example.ui.theme.AppLanguage> = _appLanguage.asStateFlow()
+
+    fun setAppLanguage(language: com.example.ui.theme.AppLanguage) {
+        if (_appLanguage.value == language) return
+        _appLanguage.value = language
+        themePrefs.edit().putString("app_language", language.name).apply()
+        val msg = when (language) {
+            com.example.ui.theme.AppLanguage.AMHARIC -> "🌐 ቋንቋ ወደ አማርኛ ተቀይሯል"
+            com.example.ui.theme.AppLanguage.ENGLISH -> "🌐 Language switched to English"
+        }
+        viewModelScope.launch {
+            _toastEvent.emit(msg)
+        }
+    }
+
+    fun setThemeMode(mode: com.example.ui.theme.ThemeMode) {
+        _themeMode.value = mode
+        themePrefs.edit().putString("theme_mode", mode.name).apply()
+        val isEn = _appLanguage.value == com.example.ui.theme.AppLanguage.ENGLISH
+        val msg = when (mode) {
+            com.example.ui.theme.ThemeMode.SYSTEM -> if (isEn) "🌓 System Auto theme selected" else "🌓 የስልኩ ምርጫ ተመርጧል (System Auto)"
+            com.example.ui.theme.ThemeMode.LIGHT -> if (isEn) "🌕 Light Mode enabled" else "🌕 የብርሃን ሞድ በርቷል (Light Mode)"
+            com.example.ui.theme.ThemeMode.DARK -> if (isEn) "🌑 Dark Mode enabled" else "🌑 የጨለማ ሞድ በርቷል (Dark Mode)"
+        }
+        viewModelScope.launch {
+            _toastEvent.emit(msg)
+        }
+    }
+
+    fun toggleThemeMode() {
+        val nextMode = when (_themeMode.value) {
+            com.example.ui.theme.ThemeMode.SYSTEM -> com.example.ui.theme.ThemeMode.DARK
+            com.example.ui.theme.ThemeMode.DARK -> com.example.ui.theme.ThemeMode.LIGHT
+            com.example.ui.theme.ThemeMode.LIGHT -> com.example.ui.theme.ThemeMode.SYSTEM
+        }
+        setThemeMode(nextMode)
+    }
+
+    fun dismissUploadProgress() {
+        _uploadProgress.value = UploadProgressState()
+    }
+
+    fun clearAnnouncementUploadProgress() {
+        _announcementUploadProgress.value = AnnouncementUploadProgressState()
+    }
+
+    // Lightweight count projections (avoid loading 1,761 StudentEntity rows into heap unless needed)
+    val gradeCounts: StateFlow<Map<String, Int>> = dao.getGradeCountsFlow()
+        .map { list -> list.associate { it.grade to it.count } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    fun sectionCountsFlow(grade: String): Flow<Map<String, Int>> =
+        dao.getSectionCountsForGradeFlow(grade.trim()).map { list ->
+            list.associate { it.section to it.count }
+        }
+
+    fun studentsForSectionFlow(grade: String, section: String): Flow<List<StudentEntity>> =
+        dao.getStudentsByGradeAndSectionFlow(grade.trim(), section.trim())
+
+    val studentCount: StateFlow<Int> = dao.getStudentCountFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val announcementCount: StateFlow<Int> = dao.getAnnouncementCountFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val ruleCount: StateFlow<Int> = dao.getRuleCountFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val textbookCount: StateFlow<Int> = dao.getTextbookCountFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val usefulLinkCount: StateFlow<Int> = dao.getUsefulLinkCountFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    // Data streams
+    val allStudents: StateFlow<List<StudentEntity>> = dao.getAllStudentsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allAnnouncements: StateFlow<List<AnnouncementEntity>> = dao.getAllAnnouncementsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allRules: StateFlow<List<SchoolRuleEntity>> = dao.getAllRulesFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val adminCredentials: StateFlow<AdminUserEntity?> = dao.getAdminCredentialsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val allTextbooks: StateFlow<List<TextbookEntity>> = dao.getAllTextbooksFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allUsefulLinks: StateFlow<List<UsefulLinkEntity>> = dao.getAllUsefulLinksFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allNotes: StateFlow<List<StudentNoteEntity>> = dao.getAllNotesFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Search queries
+    val studentSearchQuery = MutableStateFlow("")
+    val adminStudentSearchQuery = MutableStateFlow("")
+
+    init {
+        // Fast, non-blocking startup: let initial UI render & touch settle on 2-4GB phones before network sync
+        viewModelScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(1400L)
+
+            try {
+                db.populateInitialData(getApplication())
+            } catch (_: Exception) {}
+
+            // Only purge sample books if any exist locally
+            try {
+                if (dao.deleteSampleTextbooks() > 0) {
+                    purgeSampleBooksInternal()
+                }
+            } catch (_: Exception) {}
+
+            // Silent background sync on startup if online (no blocking spinner or startup toast)
+            if (isOnline.value) {
+                try {
+                    val localCount = dao.getStudentCountDirect()
+                    SupabaseSyncService.syncWithRemote(
+                        dao = dao,
+                        context = getApplication(),
+                        syncStudents = localCount < 1761
+                    )
+                } catch (_: Exception) {}
+            }
+
+            // Silent background check every 60s when online so student phones get push notifications for new admin posts
+            while (true) {
+                kotlinx.coroutines.delay(60_000L)
+                if (isOnline.value && !_isSyncing.value) {
+                    try {
+                        SupabaseSyncService.syncWithRemote(
+                            dao = dao,
+                            context = getApplication(),
+                            syncStudents = false
+                        )
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        networkMonitor.unregister()
+        super.onCleared()
+    }
+
+    // Thorough Full Refresh & Sync from remote cloud (students, announcements, rules, books, links, caches, FCM)
+    fun syncData(context: Context? = null, forceSyncStudents: Boolean = true) {
+        if (_isSyncing.value) return
+        _isSyncing.value = true
+
+        viewModelScope.launch {
+            try {
+                // 1. Clear stale file existence cache and transient failed download states so media/PDFs re-verify cleanly
+                UiPerformanceUtils.clearFileExistsCache()
+                _photoDownloadProgressMap.value = _photoDownloadProgressMap.value.filterValues {
+                    it.isDownloading || it.errorMessage == null
+                }
+                _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value.filterValues {
+                    it.isDownloading || it.errorMessage == null
+                }
+                _downloadProgressMap.value = _downloadProgressMap.value.filterValues {
+                    it.isDownloading || it.errorMessage == null
+                }
+
+                // 2. Ensure local initial data exists and purge any sample books
+                try {
+                    db.populateInitialData(getApplication())
+                    if (withContext(Dispatchers.IO) { dao.deleteSampleTextbooks() } > 0) {
+                        purgeSampleBooksInternal()
+                    }
+                } catch (_: Exception) {}
+
+                // 3. Reconcile local downloaded book states if files were removed from storage
+                withContext(Dispatchers.IO) {
+                    try {
+                        for (book in dao.getAllTextbooksDirect()) {
+                            if (book.isDownloaded && (book.localFilePath.isNullOrBlank() || !File(book.localFilePath).exists())) {
+                                dao.updateTextbookDownloaded(book.id, false, null)
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                val localCount = withContext(Dispatchers.IO) { dao.getStudentCountDirect() }
+                val shouldSyncStudents = forceSyncStudents || localCount < 1761
+
+                val effectiveContext = context ?: getApplication<Application>()
+                // Ensure FCM push notification topic subscriptions are active
+                try {
+                    FcmHelper.subscribeToTopics(effectiveContext)
+                } catch (_: Exception) {}
+
+                val syncResult = SupabaseSyncService.syncWithRemote(
+                    dao = dao,
+                    context = effectiveContext,
+                    syncStudents = shouldSyncStudents
+                )
+
+                // If remote was empty, populate remote from local so other devices get it
+                if (syncResult.success && syncResult.studentCount == 0 && shouldSyncStudents) {
+                    val snapshot = withContext(Dispatchers.IO) {
+                        Tuple5Data(
+                            dao.getAllStudentsDirect(),
+                            dao.getAllAnnouncementsDirect(),
+                            dao.getAllRulesDirect(),
+                            dao.getAllTextbooksDirect(),
+                            dao.getAllUsefulLinksDirect()
+                        )
+                    }
+                    if (snapshot.students.isNotEmpty()) {
+                        SupabaseSyncService.uploadAllLocalDataToCloud(
+                            snapshot.students,
+                            snapshot.announcements,
+                            snapshot.rules,
+                            snapshot.textbooks,
+                            snapshot.usefulLinks
+                        )
+                    }
+                }
+
+                if (syncResult.success) {
+                    val hasAny = syncResult.studentCount > 0 ||
+                        syncResult.announcementCount > 0 ||
+                        syncResult.textbookCount > 0 ||
+                        syncResult.ruleCount > 0 ||
+                        syncResult.usefulLinkCount > 0
+                    val countMsg = if (hasAny) {
+                        "🔄 ሙሉ በሙሉ ታድሷል! ${syncResult.studentCount} ተማሪዎች፣ ${syncResult.announcementCount} ማስታወቂያዎች፣ ${syncResult.textbookCount} መጽሐፍት፣ ${syncResult.ruleCount} ህጎች እና ${syncResult.usefulLinkCount} ሊንኮች ተመሳስለዋል!"
+                    } else {
+                        "🔄 ዳታው ሙሉ በሙሉ ወቅታዊ ነው (Up to date)!"
+                    }
+                    emitToast(countMsg)
+                } else {
+                    emitToast(syncResult.message)
+                }
+            } catch (e: Exception) {
+                emitToast("የማመሳሰል ችግር አጋጥሟል፡ የተቀመጠው ዳታ ይታያል።")
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
+
+    private data class Tuple5Data(
+        val students: List<StudentEntity>,
+        val announcements: List<AnnouncementEntity>,
+        val rules: List<SchoolRuleEntity>,
+        val textbooks: List<TextbookEntity>,
+        val usefulLinks: List<UsefulLinkEntity>
+    )
+
+    // Push local database to cloud (for Admin)
+    fun uploadAllToCloud() {
+        if (_isSyncing.value) return
+        _isSyncing.value = true
+
+        viewModelScope.launch {
+            try {
+                val snapshot = withContext(Dispatchers.IO) {
+                    Tuple5Data(
+                        dao.getAllStudentsDirect(),
+                        dao.getAllAnnouncementsDirect(),
+                        dao.getAllRulesDirect(),
+                        dao.getAllTextbooksDirect(),
+                        dao.getAllUsefulLinksDirect()
+                    )
+                }
+                val success = SupabaseSyncService.uploadAllLocalDataToCloud(
+                    students = snapshot.students,
+                    announcements = snapshot.announcements,
+                    rules = snapshot.rules,
+                    textbooks = snapshot.textbooks,
+                    usefulLinks = snapshot.usefulLinks
+                )
+                if (success) {
+                    emitToast("✅ ሙሉ የትምህርት ቤቱ መረጃ (መጽሐፍትና ሊንኮችን ጨምሮ) ወደ ክላውድ ተልኳል፤ አሁን ማንኛውም አዲስ ተማሪ ያገኘዋል!")
+                } else {
+                    emitToast("ወደ ክላውድ መላክ አልተቻለም።")
+                }
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
+
+    private var lastUiNavUptimeMs: Long = -1000L
+
+    fun navigateFromUi(screen: Screen): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastUiNavUptimeMs < 400L) return false
+        lastUiNavUptimeMs = now
+        navigateTo(screen)
+        return true
+    }
+
+    fun goBackFromUi(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastUiNavUptimeMs < 400L) return false
+        val navigated = goBack()
+        if (navigated) {
+            lastUiNavUptimeMs = now
+        }
+        return navigated
+    }
+
+    fun navigateTo(screen: Screen) {
+        if (screen is Screen.AdminDashboard && !_isAdminLoggedIn.value) {
+            _currentScreen.value = Screen.AdminLogin
+        } else {
+            _currentScreen.value = screen
+        }
+    }
+
+    fun goBack(): Boolean {
+        return when (val current = _currentScreen.value) {
+            is Screen.Welcome -> false
+            is Screen.Home -> {
+                _currentScreen.value = Screen.Welcome
+                true
+            }
+            is Screen.Grades -> {
+                _currentScreen.value = Screen.Home
+                true
+            }
+            is Screen.Sections -> {
+                _currentScreen.value = Screen.Grades
+                true
+            }
+            is Screen.Students -> {
+                _currentScreen.value = Screen.Sections(current.grade)
+                true
+            }
+            is Screen.Announcements, is Screen.Rules, is Screen.UsefulLinks, is Screen.Notes, is Screen.AdminLogin -> {
+                _currentScreen.value = Screen.Home
+                true
+            }
+            is Screen.AdminDashboard -> {
+                _currentScreen.value = Screen.Home
+                true
+            }
+            is Screen.BooksGrades -> {
+                _currentScreen.value = Screen.Home
+                true
+            }
+            is Screen.BooksList -> {
+                _currentScreen.value = Screen.BooksGrades
+                true
+            }
+            is Screen.PdfReader -> {
+                _currentScreen.value = if (current.returnToRules) {
+                    Screen.Rules
+                } else {
+                    Screen.BooksList(current.returnGrade)
+                }
+                true
+            }
+        }
+    }
+
+
+    fun login(username: String, password: String): Boolean {
+        val trimmedUser = username.trim()
+        val currentAdmin = adminCredentials.value
+
+        val validUser = currentAdmin?.username ?: "wag@siyum"
+        val validPass = currentAdmin?.password ?: "wag@123"
+
+        if (trimmedUser == validUser && password == validPass) {
+            _isAdminLoggedIn.value = true
+            _currentScreen.value = Screen.AdminDashboard
+            emitToast("በተሳካ ሁኔታ ገብተዋል!")
+            // Automatically sync full dataset when admin logs in
+            syncData(getApplication(), forceSyncStudents = true)
+            return true
+        } else {
+            emitToast("የተሳሳተ የመግቢያ መረጃ! እባክዎ እንደገና ይሞክሩ።")
+            return false
+        }
+    }
+
+    fun logout() {
+        _isAdminLoggedIn.value = false
+        _currentScreen.value = Screen.Home
+        emitToast("ከአስተዳደር መለያ ወጥተዋል።")
+    }
+
+    fun changeCredentials(newUsername: String, newPassword: String) {
+        val trimmedUser = newUsername.trim()
+        if (trimmedUser.isEmpty() || newPassword.length < 6) {
+            emitToast("እባክዎ ትክክለኛ Username እና ቢያንስ 6 ቁምፊ Password ያስገቡ።")
+            return
+        }
+
+        viewModelScope.launch {
+            val updated = AdminUserEntity(
+                id = 1,
+                username = trimmedUser,
+                password = newPassword,
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.updateAdmin(updated)
+            emitToast("የአስተዳደር መለያ መረጃ ተቀይሯል።")
+        }
+    }
+
+    fun restoreDefaultCredentials() {
+        viewModelScope.launch {
+            val defaultAdmin = AdminUserEntity(
+                id = 1,
+                username = "wag@siyum",
+                password = "wag@123",
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.updateAdmin(defaultAdmin)
+            emitToast("የመጀመሪያው መለያ ተመልሷል!")
+        }
+    }
+
+    // Student operations: notifies phone and syncs with cloud!
+    fun addStudent(name: String, grade: String, section: String, context: Context? = null) {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty() || grade.isEmpty() || section.isEmpty()) {
+            emitToast("እባክዎ የተማሪውን ሙሉ ስም፣ Grade እና Section ያስገቡ።")
+            return
+        }
+
+        viewModelScope.launch {
+            val student = StudentEntity(
+                id = UUID.randomUUID().toString(),
+                name = trimmedName,
+                grade = grade,
+                section = section.uppercase()
+            )
+            dao.insertStudent(student)
+
+            // Push to Supabase cloud
+            SupabaseSyncService.pushStudent(student)
+
+            context?.let {
+                NotificationHelper.sendStudentAddedNotification(
+                    context = it,
+                    studentName = trimmedName,
+                    grade = grade,
+                    section = section.uppercase()
+                )
+            }
+
+            emitToast("ተማሪ $trimmedName ተመዝግቧል፤ ወደ ክላውድ ተልኳል!")
+        }
+    }
+
+    fun updateStudent(id: String, name: String, grade: String, section: String) {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) {
+            emitToast("የተማሪው ስም ባዶ መሆን የለበትም።")
+            return
+        }
+
+        viewModelScope.launch {
+            val student = StudentEntity(
+                id = id,
+                name = trimmedName,
+                grade = grade,
+                section = section.uppercase()
+            )
+            dao.updateStudent(student)
+            SupabaseSyncService.pushStudent(student)
+            emitToast("የተማሪው መረጃ ተስተካክሏል።")
+        }
+    }
+
+    fun deleteStudent(student: StudentEntity) {
+        viewModelScope.launch {
+            dao.deleteStudentById(student.id)
+            SupabaseSyncService.deleteRemoteStudent(student.id)
+            emitToast("${student.name} ተሰርዟል።")
+        }
+    }
+
+    // Announcement operations: notifies phone and syncs with cloud!
+    fun addAnnouncement(
+        title: String,
+        text: String,
+        targetGrade: String,
+        targetSection: String,
+        sendNotification: Boolean,
+        imageUri: Uri? = null,
+        voiceFilePath: String? = null,
+        voiceDurationSec: Int = 0,
+        context: Context
+    ) {
+        val trimmedTitle = title.trim()
+        val trimmedText = text.trim()
+        val hasVoiceParam = !voiceFilePath.isNullOrBlank()
+        val clampedDurationSec = voiceDurationSec.coerceIn(0, VoiceHelper.MAX_VOICE_DURATION_SEC)
+
+        if (trimmedTitle.isEmpty() || (trimmedText.isEmpty() && imageUri == null && !hasVoiceParam)) {
+            emitToast("እባክዎ የማስታወቂያውን ርዕስ እና መልዕክት፣ ፎቶ ወይም ድምጽ ያስገቡ።")
+            return
+        }
+
+        viewModelScope.launch {
+            val hasVoice = if (hasVoiceParam && voiceFilePath != null) {
+                withContext(Dispatchers.IO) { File(voiceFilePath).exists() }
+            } else false
+            if (trimmedText.isEmpty() && imageUri == null && !hasVoice) {
+                emitToast("እባክዎ የማስታወቂያውን ርዕስ እና መልዕክት፣ ፎቶ ወይም ድምጽ ያስገቡ።")
+                return@launch
+            }
+            val hasMedia = imageUri != null || hasVoice
+            try {
+                val annId = UUID.randomUUID().toString()
+                val now = System.currentTimeMillis()
+
+                if (hasMedia) {
+                    _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                        isUploading = true,
+                        progressPercent = 1,
+                        statusMessage = "ፋይሎችን በማዘጋጀት ላይ... 1%"
+                    )
+                }
+
+                var processedImageUrl: String? = null
+                if (imageUri != null) {
+                    val processed = withContext(Dispatchers.IO) {
+                        ImageHelper.processAndSaveImage(context, imageUri)
+                    }
+                    if (processed != null) {
+                        processedImageUrl = processed.second
+                        // Keep a local backup copy outside student localImagePath so student view still counts 1-100% on Download
+                        withContext(Dispatchers.IO) {
+                            try {
+                                val src = File(processed.first)
+                                val backup = File(ImageHelper.getAnnouncementImagesDir(context), "ann_img_backup_${annId}.jpg")
+                                if (src.exists()) {
+                                    src.copyTo(backup, overwrite = true)
+                                    src.delete()
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                        isUploading = true,
+                        progressPercent = 10,
+                        statusMessage = "ፎቶ ተዘጋጅቷል... 10%"
+                    )
+                }
+
+                var processedVoiceUrl: String? = null
+                if (hasVoice && voiceFilePath != null) {
+                    processedVoiceUrl = withContext(Dispatchers.IO) {
+                        val src = File(voiceFilePath)
+                        val backup = File(VoiceHelper.getAnnouncementVoicesDir(context), "ann_voc_backup_${annId}.m4a")
+                        if (src.absolutePath != backup.absolutePath) {
+                            src.copyTo(backup, overwrite = true)
+                            try { src.delete() } catch (_: Exception) {}
+                        }
+                        VoiceHelper.encodeAudioFileToBase64DataUri(backup.absolutePath)
+                    }
+                    _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                        isUploading = true,
+                        progressPercent = if (imageUri != null) 15 else 10,
+                        statusMessage = "የድምፅ መልዕክት በመላክ ላይ... ${if (imageUri != null) 15 else 10}%"
+                    )
+                }
+
+                val announcement = AnnouncementEntity(
+                    id = annId,
+                    title = trimmedTitle,
+                    text = trimmedText,
+                    imageUrl = processedImageUrl,
+                    localImagePath = null,
+                    voiceUrl = processedVoiceUrl,
+                    localVoicePath = null,
+                    voiceDurationSec = clampedDurationSec,
+                    targetGrade = targetGrade,
+                    targetSection = targetSection,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                dao.insertAnnouncement(announcement)
+
+                // Push to Supabase cloud with live 1%-100% chunk progress
+                val pushed = SupabaseSyncService.pushAnnouncement(announcement) { percent ->
+                    if (hasMedia) {
+                        val bounded = percent.coerceIn(1, 99)
+                        _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                            isUploading = true,
+                            progressPercent = bounded,
+                            statusMessage = "ለተማሪዎች በመላክ ላይ... $bounded%"
+                        )
+                    }
+                }
+
+                // Store compact reference markers locally once synced
+                if (pushed && (processedImageUrl != null || processedVoiceUrl != null)) {
+                    dao.updateAnnouncement(
+                        announcement.copy(
+                            imageUrl = if (processedImageUrl != null) "CHUNKED_IMG:$annId" else null,
+                            voiceUrl = if (processedVoiceUrl != null) "CHUNKED_VOICE:$annId" else null
+                        )
+                    )
+                }
+
+                if (sendNotification) {
+                    val hasImg = imageUri != null
+                    val notifMessage = when {
+                        hasVoice && hasImg && trimmedText.isNotBlank() -> "🎙️📷 $trimmedText"
+                        hasVoice && trimmedText.isNotBlank() -> "🎙️ የድምፅ መልዕክት፦ $trimmedText"
+                        hasImg && trimmedText.isNotBlank() -> "📷 ፎቶ፦ $trimmedText"
+                        trimmedText.isNotBlank() -> trimmedText
+                        hasVoice && hasImg -> "🎙️📷 አዲስ የድምፅና የፎቶ ማስታወቂያ ተለጥፏል!"
+                        hasVoice -> "🎙️ አዲስ የድምፅ ማስታወቂያ ተለቋል! ገብተው ያዳምጡ።"
+                        else -> "📷 አዲስ ፎቶ ያለበት ማስታወቂያ ተለጥፏል!"
+                    }
+                    NotificationHelper.sendAnnouncementNotification(
+                        context = context,
+                        title = trimmedTitle,
+                        message = notifMessage,
+                        targetGrade = targetGrade,
+                        targetSection = targetSection
+                    )
+                }
+
+                if (hasMedia) {
+                    if (pushed) {
+                        _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                            isUploading = false,
+                            isCompleted = true,
+                            progressPercent = 100,
+                            statusMessage = "✅ 100% - ለተማሪዎች ሙሉ በሙሉ ተለቋል!"
+                        )
+                    } else {
+                        _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                            isUploading = false,
+                            isCompleted = false,
+                            errorMessage = "ወደ ክላውድ መላክ አልተቻለም (ኢንተርኔት ያረጋግጡ)"
+                        )
+                    }
+                }
+
+                val mediaTag = when {
+                    processedVoiceUrl != null && processedImageUrl != null -> " ከድምፅና ፎቶ ጋር"
+                    processedVoiceUrl != null -> " ከድምፅ መልዕክት ጋር"
+                    processedImageUrl != null -> " ከፎቶ ጋር"
+                    else -> ""
+                }
+                if (pushed) {
+                    emitToast("ማስታወቂያው$mediaTag ተለጥፏል፤ ወደ ክላውድ ተልኳል!")
+                } else {
+                    emitToast("ማስታወቂያው$mediaTag በስልክ ተቀምጧል፤ ወደ ክላውድ መላክ ግን አልተሳካም።")
+                }
+            } catch (oom: OutOfMemoryError) {
+                if (hasMedia) {
+                    _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                        isUploading = false,
+                        errorMessage = "ፋይሉ ለስልኩ ሚሞሪ በጣም ትልቅ ነው"
+                    )
+                }
+                emitToast("የተመረጠው ሚዲያ በጣም ትልቅ ስለሆነ ማስተናገድ አልተቻለም")
+            } catch (e: Exception) {
+                if (hasMedia) {
+                    _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                        isUploading = false,
+                        errorMessage = "ማስታወቂያውን በመላክ ላይ ችግር አጋጥሟል"
+                    )
+                }
+                emitToast("ማስታወቂያውን በመጫን ላይ ችግር አጋጥሟል")
+            }
+        }
+    }
+
+    fun updateAnnouncement(
+        id: String,
+        title: String,
+        text: String,
+        targetGrade: String,
+        targetSection: String,
+        newImageUri: Uri? = null,
+        context: Context? = null
+    ) {
+        val trimmedTitle = title.trim()
+        val trimmedText = text.trim()
+
+        if (trimmedTitle.isEmpty()) {
+            emitToast("እባክዎ የማስታወቂያውን ርዕስ ያስገቡ።")
+            return
+        }
+
+        viewModelScope.launch {
+            val existing = allAnnouncements.value.find { it.id == id }
+            var imageUrl = existing?.imageUrl
+            var localImagePath = existing?.localImagePath
+
+            if (newImageUri != null && context != null) {
+                val processed = withContext(Dispatchers.IO) {
+                    ImageHelper.processAndSaveImage(context, newImageUri)
+                }
+                if (processed != null) {
+                    localImagePath = processed.first
+                    imageUrl = processed.second
+                }
+            }
+
+            val announcement = AnnouncementEntity(
+                id = id,
+                title = trimmedTitle,
+                text = trimmedText,
+                imageUrl = imageUrl,
+                localImagePath = localImagePath,
+                voiceUrl = existing?.voiceUrl,
+                localVoicePath = existing?.localVoicePath,
+                voiceDurationSec = existing?.voiceDurationSec ?: 0,
+                targetGrade = targetGrade,
+                targetSection = targetSection,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.updateAnnouncement(announcement)
+            SupabaseSyncService.pushAnnouncement(announcement)
+            emitToast("ማስታወቂያው ተስተካክሏል።")
+        }
+    }
+
+    fun deleteAnnouncement(id: String) {
+        viewModelScope.launch {
+            val existing = allAnnouncements.value.find { it.id == id }
+            val appCtx = getApplication<Application>()
+            withContext(Dispatchers.IO) {
+                existing?.localImagePath?.let {
+                    com.example.util.UiPerformanceUtils.invalidateFileCache(it)
+                    try { File(it).delete() } catch (_: Exception) {}
+                }
+                existing?.localVoicePath?.let {
+                    com.example.util.UiPerformanceUtils.invalidateFileCache(it)
+                    try { File(it).delete() } catch (_: Exception) {}
+                }
+                try { File(ImageHelper.getAnnouncementImagesDir(appCtx), "ann_img_backup_${id}.jpg").delete() } catch (_: Exception) {}
+                try { File(VoiceHelper.getAnnouncementVoicesDir(appCtx), "ann_voc_backup_${id}.m4a").delete() } catch (_: Exception) {}
+            }
+            dao.deleteAnnouncementById(id)
+            SupabaseSyncService.deleteRemoteAnnouncement(id)
+            emitToast("ማስታወቂያው ተሰርዟል።")
+        }
+    }
+
+    /**
+     * Student photo download with visible 1% - 100% progress tracking,
+     * streaming from cloud (or local backup if offline) and saving a local File.
+     */
+    fun downloadAnnouncementPhoto(
+        announcement: AnnouncementEntity,
+        context: Context,
+        onDownloaded: (String) -> Unit = {}
+    ) {
+        if (_photoDownloadProgressMap.value[announcement.id]?.isDownloading == true) return
+
+        viewModelScope.launch {
+            try {
+                val existingPath = announcement.localImagePath
+                val alreadyReady = withContext(Dispatchers.IO) {
+                    !existingPath.isNullOrBlank() && File(existingPath).exists() && File(existingPath).length() > 100L
+                }
+                if (alreadyReady && existingPath != null) {
+                    com.example.util.UiPerformanceUtils.markFileExists(existingPath, true)
+                    onDownloaded(existingPath)
+                    return@launch
+                }
+
+                val destFile = withContext(Dispatchers.IO) {
+                    File(ImageHelper.getAnnouncementImagesDir(context), "ann_dl_${announcement.id}.jpg")
+                }
+                val backupFile = withContext(Dispatchers.IO) {
+                    File(ImageHelper.getAnnouncementImagesDir(context), "ann_img_backup_${announcement.id}.jpg")
+                }
+
+                _photoDownloadProgressMap.value = _photoDownloadProgressMap.value + (
+                    announcement.id to AnnouncementMediaDownloadState(
+                        announcementId = announcement.id,
+                        isDownloading = true,
+                        progressPercent = 1
+                    )
+                )
+
+                var latestNetworkPct = 1
+                var networkFinished = false
+
+                // Smooth progress stepper so user always sees 1% -> 100% counting clearly
+                val tickerJob = launch {
+                    var displayed = 1
+                    while (!networkFinished) {
+                        val ceiling = maxOf(displayed, latestNetworkPct).coerceAtMost(85)
+                        if (displayed < ceiling) {
+                            displayed = (displayed + 2).coerceAtMost(ceiling)
+                            _photoDownloadProgressMap.value = _photoDownloadProgressMap.value + (
+                                announcement.id to AnnouncementMediaDownloadState(
+                                    announcementId = announcement.id,
+                                    isDownloading = true,
+                                    progressPercent = displayed
+                                )
+                            )
+                        } else if (displayed < 65) {
+                            displayed += 1
+                            _photoDownloadProgressMap.value = _photoDownloadProgressMap.value + (
+                                announcement.id to AnnouncementMediaDownloadState(
+                                    announcementId = announcement.id,
+                                    isDownloading = true,
+                                    progressPercent = displayed
+                                )
+                            )
+                        }
+                        kotlinx.coroutines.delay(25L)
+                    }
+                }
+
+                val savedPath = withContext(Dispatchers.IO) {
+                    if (destFile.exists() && destFile.length() > 50L) {
+                        latestNetworkPct = 85
+                        return@withContext destFile.absolutePath
+                    }
+
+                    val rawImagePayload: String? = if (announcement.imageUrl?.startsWith("CHUNKED_IMG:") == true) {
+                        SupabaseSyncService.fetchRemoteAnnouncementMedia("IMG_${announcement.id}") { cur, total ->
+                            val pct = ((cur.toFloat() / total.coerceAtLeast(1)) * 80f + 5f).toInt().coerceIn(5, 85)
+                            if (pct > latestNetworkPct) latestNetworkPct = pct
+                        }
+                    } else {
+                        announcement.imageUrl
+                    }
+
+                    val bytes = ImageHelper.decodeBase64ToBytes(rawImagePayload)
+                    if (bytes != null && bytes.size > 50) {
+                        destFile.writeBytes(bytes)
+                        destFile.absolutePath
+                    } else if (backupFile.exists() && backupFile.length() > 50L) {
+                        backupFile.copyTo(destFile, overwrite = true)
+                        destFile.absolutePath
+                    } else {
+                        null
+                    }
+                }
+
+                networkFinished = true
+                tickerJob.join()
+
+                if (savedPath != null) {
+                    val startPct = (_photoDownloadProgressMap.value[announcement.id]?.progressPercent ?: 70).coerceIn(10, 96)
+                    for (p in startPct..100 step 4) {
+                        _photoDownloadProgressMap.value = _photoDownloadProgressMap.value + (
+                            announcement.id to AnnouncementMediaDownloadState(
+                                announcementId = announcement.id,
+                                isDownloading = true,
+                                progressPercent = p.coerceAtMost(99)
+                            )
+                        )
+                        kotlinx.coroutines.delay(20L)
+                    }
+
+                    com.example.util.UiPerformanceUtils.markFileExists(savedPath, true)
+                    dao.updateAnnouncementLocalImage(announcement.id, savedPath)
+                    _photoDownloadProgressMap.value = _photoDownloadProgressMap.value + (
+                        announcement.id to AnnouncementMediaDownloadState(
+                            announcementId = announcement.id,
+                            isDownloading = false,
+                            progressPercent = 100,
+                            isCompleted = true
+                        )
+                    )
+                    onDownloaded(savedPath)
+                } else {
+                    _photoDownloadProgressMap.value = _photoDownloadProgressMap.value + (
+                        announcement.id to AnnouncementMediaDownloadState(
+                            announcementId = announcement.id,
+                            isDownloading = false,
+                            progressPercent = 0,
+                            errorMessage = "ፎቶውን ማውረድ አልተቻለም"
+                        )
+                    )
+                    emitToast("❌ ፎቶውን ከሰርቨር ማውረድ አልተቻለም። እባክዎ ኢንተርኔትዎን ያረጋግጡ።")
+                }
+            } catch (e: Exception) {
+                _photoDownloadProgressMap.value = _photoDownloadProgressMap.value + (
+                    announcement.id to AnnouncementMediaDownloadState(
+                        announcementId = announcement.id,
+                        isDownloading = false,
+                        progressPercent = 0,
+                        errorMessage = e.localizedMessage
+                    )
+                )
+                emitToast("❌ ፎቶውን በማውረድ ላይ ችግር አጋጥሟል።")
+            }
+        }
+    }
+
+    /**
+     * Student voice message download with smooth visible 1% - 100% progress tracking.
+     * Immediately triggers playback (switches ▶ to ⏸) when 100% completes.
+     */
+    fun downloadAnnouncementVoice(
+        announcement: AnnouncementEntity,
+        context: Context,
+        onReadyToPlay: (String) -> Unit
+    ) {
+        if (_voiceDownloadProgressMap.value[announcement.id]?.isDownloading == true) return
+
+        viewModelScope.launch {
+            try {
+                val existingPath = announcement.localVoicePath
+                val alreadyReady = withContext(Dispatchers.IO) {
+                    !existingPath.isNullOrBlank() && File(existingPath).exists() && File(existingPath).length() > 100L
+                }
+                if (alreadyReady && existingPath != null) {
+                    com.example.util.UiPerformanceUtils.markFileExists(existingPath, true)
+                    onReadyToPlay(existingPath)
+                    return@launch
+                }
+
+                val destFile = withContext(Dispatchers.IO) {
+                    File(VoiceHelper.getAnnouncementVoicesDir(context), "ann_voc_${announcement.id}.m4a")
+                }
+                val backupFile = withContext(Dispatchers.IO) {
+                    File(VoiceHelper.getAnnouncementVoicesDir(context), "ann_voc_backup_${announcement.id}.m4a")
+                }
+
+                _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value + (
+                    announcement.id to AnnouncementMediaDownloadState(
+                        announcementId = announcement.id,
+                        isDownloading = true,
+                        progressPercent = 1
+                    )
+                )
+
+                var latestNetworkPct = 1
+                var networkFinished = false
+
+                // Smooth visible 1..100 ticker synced with real network streaming
+                val tickerJob = launch {
+                    var displayed = 1
+                    while (!networkFinished) {
+                        val ceiling = maxOf(displayed, latestNetworkPct).coerceAtMost(85)
+                        if (displayed < ceiling) {
+                            displayed = (displayed + 2).coerceAtMost(ceiling)
+                            _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value + (
+                                announcement.id to AnnouncementMediaDownloadState(
+                                    announcementId = announcement.id,
+                                    isDownloading = true,
+                                    progressPercent = displayed
+                                )
+                            )
+                        } else if (displayed < 65) {
+                            displayed += 1
+                            _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value + (
+                                announcement.id to AnnouncementMediaDownloadState(
+                                    announcementId = announcement.id,
+                                    isDownloading = true,
+                                    progressPercent = displayed
+                                )
+                            )
+                        }
+                        kotlinx.coroutines.delay(22L)
+                    }
+                }
+
+                val savedPath = withContext(Dispatchers.IO) {
+                    if (destFile.exists() && destFile.length() > 50L) {
+                        latestNetworkPct = 85
+                        return@withContext destFile.absolutePath
+                    }
+
+                    val rawVoicePayload: String? = if (announcement.voiceUrl?.startsWith("CHUNKED_VOICE:") == true) {
+                        SupabaseSyncService.fetchRemoteAnnouncementMedia("VOICE_${announcement.id}") { cur, total ->
+                            val pct = ((cur.toFloat() / total.coerceAtLeast(1)) * 80f + 5f).toInt().coerceIn(5, 85)
+                            if (pct > latestNetworkPct) latestNetworkPct = pct
+                        }
+                    } else {
+                        announcement.voiceUrl
+                    }
+
+                    val bytes = VoiceHelper.decodeAudioDataUriToBytes(rawVoicePayload)
+                    if (bytes != null && bytes.size > 50) {
+                        destFile.writeBytes(bytes)
+                        destFile.absolutePath
+                    } else if (backupFile.exists() && backupFile.length() > 50L) {
+                        backupFile.copyTo(destFile, overwrite = true)
+                        destFile.absolutePath
+                    } else {
+                        null
+                    }
+                }
+
+                networkFinished = true
+                tickerJob.join()
+
+                if (savedPath != null) {
+                    val startPct = (_voiceDownloadProgressMap.value[announcement.id]?.progressPercent ?: 60).coerceIn(10, 96)
+                    for (p in startPct..100 step 3) {
+                        _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value + (
+                            announcement.id to AnnouncementMediaDownloadState(
+                                announcementId = announcement.id,
+                                isDownloading = true,
+                                progressPercent = p.coerceAtMost(99)
+                            )
+                        )
+                        kotlinx.coroutines.delay(18L)
+                    }
+
+                    com.example.util.UiPerformanceUtils.markFileExists(savedPath, true)
+                    dao.updateAnnouncementLocalVoice(announcement.id, savedPath)
+                    _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value + (
+                        announcement.id to AnnouncementMediaDownloadState(
+                            announcementId = announcement.id,
+                            isDownloading = false,
+                            progressPercent = 100,
+                            isCompleted = true
+                        )
+                    )
+                    onReadyToPlay(savedPath)
+                } else {
+                    _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value + (
+                        announcement.id to AnnouncementMediaDownloadState(
+                            announcementId = announcement.id,
+                            isDownloading = false,
+                            progressPercent = 0,
+                            errorMessage = "ድምጹን ማውረድ አልተቻለም"
+                        )
+                    )
+                    emitToast("❌ የድምፅ መልዕክቱን ከሰርቨር ማውረድ አልተቻለም። እባክዎ ኢንተርኔትዎን ያረጋግጡ።")
+                }
+            } catch (e: Exception) {
+                _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value + (
+                    announcement.id to AnnouncementMediaDownloadState(
+                        announcementId = announcement.id,
+                        isDownloading = false,
+                        progressPercent = 0,
+                        errorMessage = e.localizedMessage
+                    )
+                )
+                emitToast("❌ ድምጹን በማውረድ ላይ ችግር አጋጥሟል።")
+            }
+        }
+    }
+
+    // ================= USEFUL LINKS =================
+    fun addUsefulLink(
+        title: String,
+        url: String,
+        description: String = "",
+        category: String = "አጠቃላይ",
+        context: Context? = null
+    ) {
+        val trimmedTitle = title.trim()
+        var trimmedUrl = url.trim()
+
+        if (trimmedTitle.isEmpty() || trimmedUrl.isEmpty()) {
+            emitToast("እባክዎ የሊንኩን ርዕስ እና የድረ-ገጽ አድራሻ (URL) ያስገቡ!")
+            return
+        }
+
+        if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
+            trimmedUrl = "https://$trimmedUrl"
+        }
+
+        viewModelScope.launch {
+            val link = UsefulLinkEntity(
+                id = "link-${UUID.randomUUID().toString().take(8)}",
+                title = trimmedTitle,
+                url = trimmedUrl,
+                description = description.trim(),
+                category = category.trim().ifEmpty { "አጠቃላይ" },
+                createdAt = System.currentTimeMillis()
+            )
+
+            dao.insertUsefulLink(link)
+            SupabaseSyncService.pushUsefulLink(link)
+
+            context?.let {
+                NotificationHelper.sendUsefulLinkNotification(
+                    context = it,
+                    title = trimmedTitle,
+                    url = trimmedUrl,
+                    category = category.trim().ifEmpty { "አጠቃላይ" }
+                )
+            }
+
+            emitToast("✅ ጠቃሚ ሊንክ '$trimmedTitle' ተለቋል፤ ወደ ክላውድ ተልኳል!")
+        }
+    }
+
+    fun updateUsefulLink(
+        id: String,
+        title: String,
+        url: String,
+        description: String,
+        category: String
+    ) {
+        val trimmedTitle = title.trim()
+        var trimmedUrl = url.trim()
+
+        if (trimmedTitle.isEmpty() || trimmedUrl.isEmpty()) {
+            emitToast("እባክዎ የሊንኩን ርዕስ እና URL ያስገቡ!")
+            return
+        }
+
+        if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
+            trimmedUrl = "https://$trimmedUrl"
+        }
+
+        viewModelScope.launch {
+            val link = UsefulLinkEntity(
+                id = id,
+                title = trimmedTitle,
+                url = trimmedUrl,
+                description = description.trim(),
+                category = category.trim().ifEmpty { "አጠቃላይ" },
+                createdAt = System.currentTimeMillis()
+            )
+
+            dao.updateUsefulLink(link)
+            SupabaseSyncService.pushUsefulLink(link)
+            emitToast("ሊንኩ ተስተካክሏል!")
+        }
+    }
+
+    fun deleteUsefulLink(id: String) {
+        viewModelScope.launch {
+            dao.deleteUsefulLinkById(id)
+            SupabaseSyncService.deleteRemoteUsefulLink(id)
+            emitToast("ሊንኩ ተሰርዟል!")
+        }
+    }
+
+    // Rules operations: notifies phone and syncs with cloud!
+    fun addRule(title: String, text: String, context: Context? = null) {
+        val trimmedTitle = title.trim()
+        val trimmedText = text.trim()
+
+        if (trimmedTitle.isEmpty() || trimmedText.isEmpty()) {
+            emitToast("እባክዎ የህጉን ርዕስና ዝርዝር ያስገቡ።")
+            return
+        }
+
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val rule = SchoolRuleEntity(
+                id = UUID.randomUUID().toString(),
+                title = trimmedTitle,
+                text = trimmedText,
+                createdAt = now,
+                updatedAt = now
+            )
+            dao.insertRule(rule)
+            SupabaseSyncService.pushRule(rule)
+
+            context?.let {
+                NotificationHelper.sendRuleNotification(it, trimmedTitle, trimmedText)
+            }
+
+            emitToast("የትምህርት ቤት ህጉ ተቀምጧል፤ ወደ ክላውድ ተልኳል!")
+        }
+    }
+
+    fun updateRule(id: String, title: String, text: String, context: Context? = null) {
+        val trimmedTitle = title.trim()
+        val trimmedText = text.trim()
+
+        if (trimmedTitle.isEmpty() || trimmedText.isEmpty()) {
+            emitToast("እባክዎ የህጉን ርዕስና ዝርዝር ያስገቡ።")
+            return
+        }
+
+        viewModelScope.launch {
+            val existing = allRules.value.find { it.id == id }
+            val rule = SchoolRuleEntity(
+                id = id,
+                title = trimmedTitle,
+                text = trimmedText,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.updateRule(rule)
+            SupabaseSyncService.pushRule(rule)
+
+            context?.let {
+                NotificationHelper.sendRuleNotification(it, trimmedTitle, trimmedText)
+            }
+
+            emitToast("ህጉ ተስተካክሏል!")
+        }
+    }
+
+    fun deleteRule(id: String) {
+        viewModelScope.launch {
+            dao.deleteRuleById(id)
+            SupabaseSyncService.deleteRemoteRule(id)
+            emitToast("ህጉ ተሰርዟል።")
+        }
+    }
+
+    fun testInstantNotification(context: Context) {
+        val success = NotificationHelper.sendTestNotification(context)
+        if (success) {
+            emitToast("የሙከራ ኖቲፊኬሽን ተልኳል! ስልክዎ ላይ ይመልከቱ።")
+        } else {
+            emitToast("እባክዎ የኖቲፊኬሽን ፈቃድ (Permission) ይፍቀዱ።")
+        }
+    }
+
+    fun sendWelcomeNotification(context: Context) {
+        NotificationHelper.sendWelcomeNotification(context)
+    }
+
+    fun emitToast(message: String) {
+        viewModelScope.launch {
+            _toastEvent.emit(message)
+        }
+    }
+
+    // ================= TEXTBOOKS (PDF BOOKS) =================
+    fun uploadTextbook(
+        title: String,
+        subject: String,
+        grade: String,
+        fileUri: android.net.Uri?,
+        context: Context
+    ) {
+        val trimmedTitle = title.trim()
+        val trimmedSubject = subject.trim()
+        if (trimmedTitle.isEmpty() || trimmedSubject.isEmpty()) {
+            emitToast("እባክዎ የመጽሐፉን ርዕስ እና የትምህርት ዓይነት ያስገቡ!")
+            return
+        }
+
+        if (fileUri == null) {
+            emitToast("እባክዎ መጀመሪያ ከስልክዎ ትክክለኛውን የPDF መጽሐፍ ፋይል ይምረጡ!")
+            return
+        }
+
+        viewModelScope.launch {
+            try {
+                _uploadProgress.value = UploadProgressState(
+                    isUploading = true,
+                    bookTitle = trimmedTitle,
+                    progressPercent = 5,
+                    statusMessage = "የPDF ፋይሉን በማዘጋጀት ላይ..."
+                )
+
+                val preCheckBytes = withContext(Dispatchers.IO) {
+                    PdfHelper.getFileSizeBytes(context, fileUri)
+                }
+                if (preCheckBytes > 25L * 1024L * 1024L) {
+                    val preSizeFormatted = PdfHelper.formatFileSize(preCheckBytes)
+                    _uploadProgress.value = UploadProgressState(
+                        isUploading = false,
+                        bookTitle = trimmedTitle,
+                        errorMessage = "PDF ፋይሉ ከ25 MB በላይ መሆን የለበትም ($preSizeFormatted)"
+                    )
+                    emitToast("እባክዎ ከ25 MB ያነሰ የPDF መጽሐፍ ይምረጡ ($preSizeFormatted)")
+                    return@launch
+                }
+
+                val bookId = "book-$grade-${UUID.randomUUID().toString().take(8)}"
+                val targetFileName = "${trimmedSubject}_Grade${grade}_${System.currentTimeMillis()}.pdf"
+
+                val (filePath, sizeFormatted) = withContext(Dispatchers.IO) {
+                    PdfHelper.copyUriToAppStorage(context, fileUri, targetFileName)
+                }
+                val file = java.io.File(filePath)
+                val totalBytes = withContext(Dispatchers.IO) { file.length() }
+                if (totalBytes <= 0L) {
+                    throw java.io.IOException("የተመረጠው የPDF ፋይል ባዶ ነው")
+                }
+                if (totalBytes > 25L * 1024L * 1024L) {
+                    withContext(Dispatchers.IO) { file.delete() }
+                    _uploadProgress.value = UploadProgressState(
+                        isUploading = false,
+                        bookTitle = trimmedTitle,
+                        errorMessage = "PDF ፋይሉ ከ25 MB በላይ መሆን የለበትም ($sizeFormatted)"
+                    )
+                    emitToast("እባክዎ ከ25 MB ያነሰ የPDF መጽሐፍ ይምረጡ ($sizeFormatted)")
+                    return@launch
+                }
+
+                _uploadProgress.value = UploadProgressState(
+                    isUploading = true,
+                    bookTitle = trimmedTitle,
+                    progressPercent = 10,
+                    uploadedMbFormatted = "0.1 MB",
+                    totalMbFormatted = sizeFormatted,
+                    statusMessage = "ፋይሉን ወደ ሰርቨር በማስተላለፍ ላይ..."
+                )
+
+                val pdfBase64 = withContext(Dispatchers.IO) {
+                    val fileBytes = file.readBytes()
+                    android.util.Base64.encodeToString(fileBytes, android.util.Base64.NO_WRAP)
+                }
+
+                val book = TextbookEntity(
+                    id = bookId,
+                    title = trimmedTitle,
+                    subject = trimmedSubject,
+                    grade = grade,
+                    fileName = targetFileName,
+                    fileSizeFormatted = sizeFormatted,
+                    localFilePath = filePath,
+                    isDownloaded = true
+                )
+
+                // 1. Save locally
+                dao.insertTextbook(book)
+
+                // 2. Push to Supabase Cloud in chunks with 1% - 100% progress counter
+                val cloudSuccess = SupabaseSyncService.pushTextbook(book, pdfBase64) { current, total ->
+                    val percent = ((current.toFloat() / total) * 90f + 10f).toInt().coerceIn(10, 99)
+                    val uploadedBytes = (totalBytes * current / total)
+                    val uploadedFormatted = PdfHelper.formatFileSize(uploadedBytes)
+                    _uploadProgress.value = UploadProgressState(
+                        isUploading = true,
+                        bookTitle = trimmedTitle,
+                        progressPercent = percent,
+                        uploadedMbFormatted = uploadedFormatted,
+                        totalMbFormatted = sizeFormatted,
+                        statusMessage = "በመጫን ላይ... $percent%"
+                    )
+                }
+
+                if (cloudSuccess) {
+                    // 3. Push announcement to notify students
+                    val announcement = AnnouncementEntity(
+                        id = UUID.randomUUID().toString(),
+                        title = "📚 አዲስ የመማሪያ መጽሐፍ ተለቋል!",
+                        text = "ለ${grade}ኛ ክፍል: '$trimmedTitle' ($trimmedSubject) መጽሐፍ አሁን ተለቋል! በ'የተማሪዎች መጽሐፍት' ገጽ ገብተው አውርደው ያንብቡ።",
+                        targetGrade = grade,
+                        targetSection = "all"
+                    )
+                    dao.insertAnnouncement(announcement)
+                    SupabaseSyncService.pushAnnouncement(announcement)
+
+                    NotificationHelper.sendTextbookNotification(
+                        context = context,
+                        title = trimmedTitle,
+                        subject = trimmedSubject,
+                        grade = grade
+                    )
+
+                    _uploadProgress.value = UploadProgressState(
+                        isUploading = false,
+                        isCompleted = true,
+                        bookTitle = trimmedTitle,
+                        progressPercent = 100,
+                        uploadedMbFormatted = sizeFormatted,
+                        totalMbFormatted = sizeFormatted,
+                        statusMessage = "✅ 100% - መጽሐፉ ሙሉ በሙሉ ተጭኗል!"
+                    )
+                    emitToast("✅ '$trimmedTitle' ($sizeFormatted) ለተማሪዎች በስኬት ተለቋል!")
+                } else {
+                    _uploadProgress.value = UploadProgressState(
+                        isUploading = false,
+                        errorMessage = "መጽሐፉን ወደ ሰርቨር መላክ አልተቻለም"
+                    )
+                    emitToast("መጽሐፉ በስልክ ተቀምጧል፤ ወደ ሰርቨር መጫን አልተሳካም።")
+                }
+            } catch (oom: OutOfMemoryError) {
+                _uploadProgress.value = UploadProgressState(
+                    isUploading = false,
+                    errorMessage = "ፋይሉ ለስልኩ ሚሞሪ በጣም ትልቅ ነው"
+                )
+                emitToast("የPDF ፋይሉ በጣም ትልቅ ስለሆነ መጫን አልተቻለም። እባክዎ አነስ ያለ PDF ይጠቀሙ።")
+            } catch (e: Exception) {
+                _uploadProgress.value = UploadProgressState(
+                    isUploading = false,
+                    errorMessage = e.localizedMessage ?: "ያልታወቀ ስህተት አጋጥሟል"
+                )
+                emitToast("መጽሐፉን በመጫን ላይ ችግር አጋጥሟል፡ ${e.localizedMessage}")
+            }
+        }
+    }
+
+    fun clearUploadProgress() {
+        _uploadProgress.value = UploadProgressState()
+    }
+
+    fun downloadOrInstallTextbook(book: TextbookEntity, context: Context) {
+        viewModelScope.launch {
+            try {
+                val (destinationFile, existingReadyPath) = withContext(Dispatchers.IO) {
+                    val booksDir = PdfHelper.getBooksDir(context)
+                    val dest = java.io.File(booksDir, book.fileName)
+                    val readyPath = when {
+                        !book.localFilePath.isNullOrEmpty() &&
+                            java.io.File(book.localFilePath).exists() &&
+                            java.io.File(book.localFilePath).length() > 100 -> book.localFilePath
+                        dest.exists() && dest.length() > 100 -> dest.absolutePath
+                        else -> null
+                    }
+                    dest to readyPath
+                }
+
+                // If already downloaded locally and valid
+                if (existingReadyPath != null) {
+                    com.example.util.UiPerformanceUtils.markFileExists(existingReadyPath, true)
+                    dao.updateTextbookDownloaded(book.id, true, existingReadyPath)
+                    emitToast("መጽሐፉ አስቀድሞ በስልክዎ ላይ ይገኛል።")
+                    return@launch
+                }
+
+                // Initial download state
+                _downloadProgressMap.value = _downloadProgressMap.value + (book.id to DownloadProgressState(
+                    bookId = book.id,
+                    isDownloading = true,
+                    progressPercent = 5,
+                    downloadedMbFormatted = "0.1 MB",
+                    totalMbFormatted = book.fileSizeFormatted,
+                    statusMessage = "ማውረድ በመጀመር ላይ..."
+                ))
+
+                // Fetch remote PDF chunks from Supabase with live progress callback
+                val remotePdfBase64 = SupabaseSyncService.fetchRemoteTextbookPdf(book.id) { current, total ->
+                    val percent = ((current.toFloat() / total) * 95f + 5f).toInt().coerceIn(5, 99)
+                    _downloadProgressMap.value = _downloadProgressMap.value + (book.id to DownloadProgressState(
+                        bookId = book.id,
+                        isDownloading = true,
+                        progressPercent = percent,
+                        totalMbFormatted = book.fileSizeFormatted,
+                        statusMessage = "በማውረድ ላይ... $percent%"
+                    ))
+                }
+
+                if (!remotePdfBase64.isNullOrEmpty()) {
+                    val sizeFormatted = withContext(Dispatchers.IO) {
+                        val bytes = android.util.Base64.decode(remotePdfBase64, android.util.Base64.DEFAULT)
+                        if (bytes.size > 100) {
+                            destinationFile.writeBytes(bytes)
+                            PdfHelper.formatFileSize(destinationFile.length())
+                        } else {
+                            null
+                        }
+                    }
+                    if (sizeFormatted != null) {
+                        com.example.util.UiPerformanceUtils.markFileExists(destinationFile.absolutePath, true)
+                        dao.updateTextbookDownloaded(book.id, true, destinationFile.absolutePath)
+
+                        _downloadProgressMap.value = _downloadProgressMap.value + (book.id to DownloadProgressState(
+                            bookId = book.id,
+                            isDownloading = false,
+                            isCompleted = true,
+                            progressPercent = 100,
+                            downloadedMbFormatted = sizeFormatted,
+                            totalMbFormatted = sizeFormatted,
+                            statusMessage = "✅ 100% - ሙሉ በሙሉ ወርዷል!"
+                        ))
+                        emitToast("✅ '${book.title}' መጽሐፍ ($sizeFormatted) በስኬት ተጭኗል! አሁን በኦፍላይን ማንበብ ይችላሉ።")
+                        return@launch
+                    }
+                }
+
+                // If remote fetch failed or returned empty: DO NOT CREATE FAKE SAMPLE!
+                _downloadProgressMap.value = _downloadProgressMap.value + (book.id to DownloadProgressState(
+                    bookId = book.id,
+                    isDownloading = false,
+                    errorMessage = "መጽሐፉን ከሰርቨር ማውረድ አልተቻለም"
+                ))
+                emitToast("❌ መጽሐፉን ከሰርቨር ማውረድ አልተቻለም። እባክዎ ኢንተርኔትዎን ያረጋግጡ።")
+            } catch (oom: OutOfMemoryError) {
+                _downloadProgressMap.value = _downloadProgressMap.value + (book.id to DownloadProgressState(
+                    bookId = book.id,
+                    isDownloading = false,
+                    errorMessage = "መጽሐፉ ለስልኩ ሚሞሪ በጣም ትልቅ ነው"
+                ))
+                emitToast("መጽሐፉ ለስልኩ RAM በጣም ትልቅ ስለሆነ ማውረድ አልተቻለም።")
+            } catch (e: Exception) {
+                _downloadProgressMap.value = _downloadProgressMap.value + (book.id to DownloadProgressState(
+                    bookId = book.id,
+                    isDownloading = false,
+                    errorMessage = e.localizedMessage
+                ))
+                emitToast("መጽሐፉን በማውረድ ላይ ችግር አጋጥሟል፡ ${e.localizedMessage}")
+            }
+        }
+    }
+
+    fun deleteTextbook(id: String, filePath: String?) {
+        viewModelScope.launch {
+            if (!filePath.isNullOrEmpty()) {
+                try {
+                    val file = java.io.File(filePath)
+                    if (file.exists()) file.delete()
+                } catch (_: Exception) {}
+            }
+            dao.deleteTextbookById(id)
+            SupabaseSyncService.deleteRemoteTextbook(id)
+            emitToast("መጽሐፉ ከስልክና ከክላውድ ተሰርዟል!")
+        }
+    }
+
+    private suspend fun purgeSampleBooksInternal() {
+        withContext(Dispatchers.IO) {
+            try {
+                // 1. Delete from local Room database
+                dao.deleteSampleTextbooks()
+
+                // 2. Delete sample files from app storage
+                val booksDir = PdfHelper.getBooksDir(getApplication())
+                if (booksDir.exists()) {
+                    booksDir.listFiles()?.forEach { file ->
+                        val name = file.name
+                        if (name.contains("sample", ignoreCase = true) ||
+                            name.startsWith("Grade9_") ||
+                            name.startsWith("Grade10_") ||
+                            name.startsWith("Grade11_") ||
+                            name.startsWith("Grade12_")
+                        ) {
+                            file.delete()
+                        }
+                    }
+                }
+
+                // 3. Purge from Supabase Cloud
+                SupabaseSyncService.purgeSampleTextbooksFromCloud()
+            } catch (e: Exception) {
+                Log.e("SchoolViewModel", "Error purging sample books", e)
+            }
+        }
+    }
+
+    fun deleteSampleBooks(context: Context? = null) {
+        viewModelScope.launch {
+            emitToast("የናሙና መጽሐፍትን በማጥፋት ላይ...")
+            purgeSampleBooksInternal()
+            emitToast("🗑️ ሁሉም ናሙና መጽሐፍት ከስልክ እና ከክላውድ ተሰርዘዋል! አሁን እራስዎ እውነተኛ መጽሐፍትን መጫን ይችላሉ።")
+        }
+    }
+
+    fun clearAllBooks(context: Context? = null) {
+        viewModelScope.launch {
+            emitToast("ሁሉንም መጽሐፍት በማጥፋት ላይ...")
+            withContext(Dispatchers.IO) {
+                try {
+                    val books = dao.getAllTextbooksDirect()
+                    for (b in books) {
+                        if (!b.localFilePath.isNullOrEmpty()) {
+                            try {
+                                java.io.File(b.localFilePath).delete()
+                            } catch (_: Exception) {}
+                        }
+                        SupabaseSyncService.deleteRemoteTextbook(b.id)
+                    }
+                    dao.deleteAllTextbooks()
+                    val booksDir = PdfHelper.getBooksDir(getApplication())
+                    if (booksDir.exists()) {
+                        booksDir.listFiles()?.forEach { it.delete() }
+                    }
+                } catch (e: Exception) {
+                    Log.e("SchoolViewModel", "Error clearing all books", e)
+                }
+            }
+            emitToast("🧹 ሁሉም መጽሐፍት በሙሉ ተሰርዘዋል! አዲስ መጽሐፍትን መጫን ይችላሉ።")
+        }
+    }
+
+    // ================= STUDENT NOTES (NOTE BOOK) =================
+    fun saveNote(
+        id: String?,
+        title: String,
+        content: String,
+        subject: String = "አጠቃላይ",
+        colorIndex: Int = 0
+    ) {
+        val trimmedTitle = title.trim()
+        val trimmedContent = content.trim()
+        if (trimmedTitle.isEmpty() && trimmedContent.isEmpty()) {
+            emitToast("እባክዎ ቢያንስ ርዕስ ወይም ማስታወሻ ይጻፉ!")
+            return
+        }
+
+        val finalTitle = if (trimmedTitle.isNotEmpty()) trimmedTitle else "ያለ ርዕስ ማስታወሻ"
+
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = if (id != null) allNotes.value.find { it.id == id } else null
+            val note = StudentNoteEntity(
+                id = id ?: "note-${UUID.randomUUID().toString().take(8)}",
+                title = finalTitle,
+                content = trimmedContent,
+                subject = subject.ifBlank { "አጠቃላይ" },
+                colorIndex = colorIndex,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now
+            )
+            dao.insertNote(note)
+            emitToast("✅ '$finalTitle' በራሱ ሴቭ ሆኖ ተቀምጧል!")
+        }
+    }
+
+    fun deleteNote(id: String) {
+        viewModelScope.launch {
+            dao.deleteNoteById(id)
+            emitToast("🗑️ ማስታወሻው ተሰርዟል።")
+        }
+    }
+}
+
+

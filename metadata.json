@@ -1,0 +1,6 @@
+{
+  "name": "Wag Seyum School",
+  "description": "Wag Seyum Admasu Wosen General Secondary and Preparatory School (ዋግ ሰዩም አድማሱ ወሰን አጠቃላይ ሁለተኛ ደረጃ እና መሰናዶ ትምህርት ቤት) management app for students, announcements, rules, and offline textbooks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

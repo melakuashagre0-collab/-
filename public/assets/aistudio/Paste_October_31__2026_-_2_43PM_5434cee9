@@ -1,0 +1,1253 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <link rel="stylesheet" href="./style.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pen</title>
+  </head>
+  <body>
+
+    <script src="./script.js"></script>
+  </body>
+</html>
+
+<div class="app">
+  <header class="topbar">
+    <div>
+      <h1>🏫 Wag Sium Admasu</h1>
+      <p>School Management System</p>
+    </div>
+    <span class="admin-badge">👤 School Portal</span>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section id="home" class="page active">
+      <div class="hero">
+        <div class="hero-icon">🎓</div>
+        <h2>እንኳን ወደ ዋግ ስዩም አድማሱ ትምህርት ቤት መተግበሪያ በደህና መጡ</h2>
+        <p>የተማሪዎችን መረጃ፣ ማስታወቂያዎችንና የትምህርት ቤት ህጎችን ይመልከቱ።</p>
+      </div>
+
+      <div class="menu-grid">
+        <button class="menu-card" onclick="showPage('grades')">
+          <span>👨‍🎓</span>
+          <strong>ተማሪዎች</strong>
+          <small>Grade እና Section ይምረጡ</small>
+        </button>
+        <button class="menu-card" onclick="showPage('announcements')">
+          <span>📢</span>
+          <strong>ማስታወቂያዎች</strong>
+          <small>የትምህርት ቤት ዜና</small>
+        </button>
+        <button class="menu-card" onclick="showPage('rules')">
+          <span>📜</span>
+          <strong>የትምህርት ቤት ህጎች</strong>
+          <small>ህጎችን ያንብቡ</small>
+        </button>
+        <button class="menu-card admin-menu" onclick="showPage('login')">
+          <span>⚙️</span>
+          <strong>Admin</strong>
+          <small>የአስተዳደር መቆጣጠሪያ</small>
+        </button>
+      </div>
+
+      <div class="notice-preview">
+        <h3>📢 የቅርብ ጊዜ ማስታወቂያዎች</h3>
+        <div id="homeAnnouncements"></div>
+      </div>
+    </section>
+
+    <!-- GRADES -->
+    <section id="grades" class="page">
+      <div class="section-title">
+        <button class="back-btn" onclick="showPage('home')">←</button>
+        <div><h2>🎓 Grade ይምረጡ</h2><p>ከ9ኛ እስከ 12ኛ ክፍል</p></div>
+      </div>
+      <div class="grade-grid">
+        <button onclick="selectGrade('9')">Grade 9</button>
+        <button onclick="selectGrade('10')">Grade 10</button>
+        <button onclick="selectGrade('11')">Grade 11</button>
+        <button onclick="selectGrade('12')">Grade 12</button>
+      </div>
+    </section>
+
+    <!-- SECTIONS -->
+    <section id="sections" class="page">
+      <div class="section-title">
+        <button class="back-btn" onclick="showPage('grades')">←</button>
+        <div><h2>Section <span id="selectedGradeText"></span></h2><p>ክፍል ይምረጡ</p></div>
+      </div>
+      <div class="section-grid" id="sectionGrid"></div>
+    </section>
+
+    <!-- STUDENTS -->
+    <section id="students" class="page">
+      <div class="section-title">
+        <button class="back-btn" onclick="showPage('sections')">←</button>
+        <div><h2>👨‍🎓 የተማሪዎች ዝርዝር</h2><p id="studentClassTitle"></p></div>
+      </div>
+      <div class="search-box">
+        🔍 <input id="studentSearch" placeholder="የተማሪ ስም ይፈልጉ..." oninput="renderStudents()">
+      </div>
+      <div id="studentList"></div>
+    </section>
+
+    <!-- ANNOUNCEMENTS -->
+    <section id="announcements" class="page">
+      <div class="section-title">
+        <button class="back-btn" onclick="showPage('home')">←</button>
+        <div><h2>📢 ማስታወቂያዎች</h2><p>ለተማሪዎች የተላለፉ መልዕክቶች</p></div>
+      </div>
+      <div id="announcementList"></div>
+    </section>
+
+    <!-- SCHOOL RULES -->
+    <section id="rules" class="page">
+      <div class="section-title">
+        <button class="back-btn" onclick="showPage('home')">←</button>
+        <div><h2>📜 የትምህርት ቤት ህጎች</h2><p>ሁሉም ተማሪዎች ሊያውቋቸው የሚገቡ ህጎች</p></div>
+      </div>
+      <div id="schoolRulesList"></div>
+    </section>
+
+    <!-- ADMIN LOGIN -->
+    <section id="login" class="page">
+      <div class="login-card">
+        <div class="login-icon">🔐</div>
+        <h2>Admin Login</h2>
+        <p>የአስተዳደር መለያዎን ያስገቡ</p>
+        <form onsubmit="event.preventDefault(); adminLogin();">
+          <input id="loginUsername" autocomplete="username" placeholder="Username" required>
+          <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Password" required>
+          <button class="primary" type="submit">🔓 Login</button>
+        </form>
+        <button class="secondary full" onclick="showPage('home')">← ወደ መነሻ ተመለስ</button>
+        <p class="login-hint">የመጀመሪያ መግቢያ፦ admin / Admin123!</p>
+      </div>
+    </section>
+
+    <!-- ADMIN DASHBOARD -->
+    <section id="admin" class="page">
+      <div class="section-title">
+        <div><h2>⚙️ Admin Dashboard</h2><p>የትምህርት ቤቱ አስተዳደር</p></div>
+        <button class="logout-btn" onclick="logout()">Logout</button>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card"><span>👨‍🎓</span><strong id="studentCount">0</strong><small>ተማሪዎች</small></div>
+        <div class="stat-card"><span>📢</span><strong id="announcementCount">0</strong><small>ማስታወቂያዎች</small></div>
+        <div class="stat-card"><span>📜</span><strong id="ruleCount">0</strong><small>የትምህርት ቤት ህጎች</small></div>
+      </div>
+
+      <!-- ADD STUDENT -->
+      <div class="admin-card">
+        <div class="card-heading"><span>👨‍🎓</span><div><h3>ተማሪ ጨምር</h3><p>የተማሪውን ስም፣ Grade እና Section ያስገቡ</p></div></div>
+        <form onsubmit="event.preventDefault(); addStudent();">
+          <input id="studentName" placeholder="የተማሪ ሙሉ ስም" required>
+          <div class="two-inputs">
+            <select id="studentGrade" required>
+              <option value="">Grade ይምረጡ</option>
+              <option value="9">Grade 9</option><option value="10">Grade 10</option>
+              <option value="11">Grade 11</option><option value="12">Grade 12</option>
+            </select>
+            <select id="studentSection" required>
+              <option value="">Section ይምረጡ</option>
+              <option>A</option><option>B</option><option>C</option>
+              <option>D</option><option>E</option><option>F</option>
+              <option>G</option><option>H</option><option>I</option>
+            </select>
+          </div>
+          <button class="primary" type="submit">➕ ተማሪ ጨምር</button>
+        </form>
+        <p class="tip">💡 Grade እና Section ከመረጡ በኋላ ብዙ ተማሪዎችን በተከታታይ ማስገባት ይችላሉ።</p>
+      </div>
+
+      <!-- MANAGE STUDENTS -->
+      <div class="admin-card">
+        <div class="card-heading"><span>📋</span><div><h3>ተማሪዎችን አስተዳድር</h3><p>ስም ማስተካከል ወይም መሰረዝ</p></div></div>
+        <div class="search-box">🔍 <input id="adminStudentSearch" placeholder="ተማሪ ይፈልጉ..." oninput="renderAdminStudents()"></div>
+        <div id="adminStudentList"></div>
+      </div>
+
+      <!-- ADD ANNOUNCEMENT -->
+      <div class="admin-card">
+        <div class="card-heading"><span>📢</span><div><h3 id="announcementFormHeading">ማስታወቂያ ጨምር</h3><p>ለተማሪዎች መልዕክት ያስተላልፉ</p></div></div>
+        <form onsubmit="event.preventDefault(); addAnnouncement();">
+          <input id="announcementTitle" placeholder="የማስታወቂያ ርዕስ" required>
+          <textarea id="announcementText" placeholder="የማስታወቂያ መልዕክት..." required></textarea>
+          <div class="two-inputs">
+            <select id="announcementTarget">
+              <option value="all">ለሁሉም ተማሪዎች</option>
+              <option value="9">Grade 9</option><option value="10">Grade 10</option>
+              <option value="11">Grade 11</option><option value="12">Grade 12</option>
+            </select>
+            <select id="announcementSection">
+              <option value="all">ሁሉም Sections</option>
+              <option>A</option><option>B</option><option>C</option>
+              <option>D</option><option>E</option><option>F</option>
+              <option>G</option><option>H</option><option>I</option>
+            </select>
+          </div>
+          <button class="primary" type="submit" id="announcementSubmit">📢 ማስታወቂያ ለጥፍ</button>
+          <button class="secondary hidden" type="button" id="cancelAnnouncementEdit" onclick="cancelAnnouncementEdit()">ለውጡን ሰርዝ</button>
+        </form>
+        <h4 class="list-heading">📋 የተለጠፉ ማስታወቂያዎች</h4>
+        <div id="adminAnnouncementList"></div>
+      </div>
+
+      <!-- MANAGE RULES -->
+      <div class="admin-card">
+        <div class="card-heading"><span>📜</span><div><h3 id="ruleFormHeading">የትምህርት ቤት ህግ ጨምር</h3><p>ህግ መጨመር፣ ማስተካከልና መሰረዝ</p></div></div>
+        <form onsubmit="event.preventDefault(); addRule();">
+          <input id="ruleTitle" placeholder="የህጉ ርዕስ" required>
+          <textarea id="ruleText" placeholder="የትምህርት ቤቱን ህግ እዚህ ይጻፉ..." required></textarea>
+          <button class="primary" type="submit" id="ruleSubmit">➕ ህግ ጨምር</button>
+          <button class="secondary hidden" type="button" id="cancelRuleEdit" onclick="cancelRuleEdit()">ለውጡን ሰርዝ</button>
+        </form>
+        <h4 class="list-heading">📋 የተመዘገቡ ህጎች</h4>
+        <div id="adminRulesList"></div>
+      </div>
+
+      <!-- CHANGE LOGIN -->
+      <div class="admin-card">
+        <div class="card-heading"><span>🔑</span><div><h3>Admin Login መቀየሪያ</h3><p>የመግቢያ መለያዎን ይቀይሩ</p></div></div>
+        <form onsubmit="event.preventDefault(); changeCredentials();">
+          <input id="newUsername" placeholder="አዲስ Username" required>
+          <input id="newPassword" type="password" placeholder="አዲስ Password (ቢያንስ 8 ቁምፊ)" minlength="8" required>
+          <button class="secondary" type="submit">🔄 Login ቀይር</button>
+        </form>
+        <p class="tip">⚠️ ይህ የሙከራ ስሪት ነው። ለእውነተኛ የትምህርት ቤት መረጃ ከመጠቀምህ በፊት Firebase Authentication እና Security Rules ማዋቀር ያስፈልጋል።</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>🏫 Wag Sium Admasu School</p>
+    <small>School Management System</small>
+  </footer>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="./script.js"></script>
+                                                       CSS
+html {
+  height: 100%;
+  background: 50% 50% no-repeat
+    url('data:image/svg+xml,<svg viewBox="-20 -5 60 40" width="140" xmlns="http://www.w3.org/2000/svg" opacity="0.2"><path d="M1 8l11-7 11 7v8l-11 7-11-7zm0 0l11 8 11-8m0 8L12 8 1 16M12 1v7m0 8v7" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"/><text x="-12" y="32" font-size="5" font-family="monospace" fill="currentColor">Built on CodePen</text></svg>');
+}
+
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --primary: #2457d6;
+  --primary-dark: #173b9b;
+  --bg: #f3f6fc;
+  --card: #ffffff;
+  --text: #17233d;
+  --muted: #738099;
+  --border: #e5eaf3;
+  --green: #16865b;
+  --red: #d63e4c;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: 'Noto Sans Ethiopic', Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.65;
+}
+
+button, input, textarea, select { font: inherit; }
+button { cursor: pointer; transition: .2s ease; }
+button:hover { filter: brightness(.96); transform: translateY(-1px); }
+
+.app { max-width: 1100px; margin: auto; padding: 20px; }
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+  border-radius: 22px;
+  color: white;
+  background: linear-gradient(125deg, #183d9d, #347cf1);
+  box-shadow: 0 12px 28px #2457d626;
+}
+
+.topbar h1 { margin: 0; font-size: clamp(20px, 4vw, 30px); }
+.topbar p { margin: 4px 0 0; opacity: .85; font-size: 13px; }
+.admin-badge {
+  white-space: nowrap;
+  background: #ffffff20;
+  padding: 9px 14px;
+  border: 1px solid #ffffff40;
+  border-radius: 30px;
+  font-size: 13px;
+}
+
+.page { display: none; padding-top: 25px; }
+.page.active { display: block; animation: fadeIn .25s ease; }
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.hero {
+  text-align: center;
+  padding: 36px 20px;
+  margin: 24px 0;
+  background: linear-gradient(135deg, #e6efff, #f9fbff);
+  border: 1px solid #dce7ff;
+  border-radius: 24px;
+}
+.hero-icon { font-size: 55px; }
+.hero h2 { max-width: 760px; margin: 12px auto; line-height: 1.8; font-size: clamp(19px, 3vw, 28px); }
+.hero p { color: var(--muted); margin-bottom: 0; }
+
+.menu-grid, .grade-grid, .section-grid, .stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+
+.menu-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 7px;
+  color: var(--text);
+  box-shadow: 0 4px 15px #182d5507;
+}
+.menu-card > span { font-size: 32px; }
+.menu-card strong { font-size: 16px; }
+.menu-card small { color: var(--muted); }
+.admin-menu { border-color: #d5e0ff; background: #f8faff; }
+
+.notice-preview, .admin-card, .login-card {
+  margin-top: 22px;
+  padding: 23px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 5px 22px #17233d08;
+}
+
+.notice-preview h3 { margin-top: 0; }
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 22px;
+}
+.section-title h2 { margin: 0; font-size: 22px; }
+.section-title p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+
+.back-btn {
+  width: 43px;
+  height: 43px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 13px;
+  background: #e5edff;
+  color: var(--primary);
+  font-size: 24px;
+}
+
+.grade-grid button, .section-grid button {
+  padding: 23px 12px;
+  border: 1px solid #dce5fa;
+  border-radius: 17px;
+  color: var(--primary);
+  background: white;
+  font-weight: 800;
+  font-size: 20px;
+  box-shadow: 0 4px 12px #1c43810a;
+}
+.section-grid button { padding: 18px; }
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  background: white;
+  border-radius: 13px;
+  margin: 15px 0;
+}
+.search-box input { border: 0; box-shadow: none; padding-left: 0; }
+
+input, textarea, select {
+  width: 100%;
+  min-width: 0;
+  padding: 13px 14px;
+  margin: 8px 0;
+  border: 1px solid #dfe5ef;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--text);
+  outline: none;
+}
+input:focus, textarea:focus, select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px #2457d615;
+}
+textarea { min-height: 125px; resize: vertical; }
+form { width: 100%; }
+
+.primary, .secondary, .logout-btn {
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 16px;
+  font-weight: 700;
+}
+.primary { background: var(--primary); color: white; }
+.secondary { background: #eaf0ff; color: var(--primary); }
+.logout-btn { background: #ffeded; color: var(--red); }
+.full { width: 100%; margin-top: 10px; }
+form > .primary, form > .secondary { width: 100%; margin-top: 8px; }
+
+.two-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.hidden { display: none !important; }
+
+.login-card { max-width: 430px; margin: 25px auto; text-align: center; }
+.login-icon { font-size: 48px; }
+.login-card h2 { margin: 5px 0; }
+.login-card > p { color: var(--muted); }
+.login-hint { font-size: 12px; }
+
+.admin-card { margin-bottom: 20px; }
+.card-heading { display: flex; gap: 13px; align-items: center; margin-bottom: 17px; }
+.card-heading > span { font-size: 31px; }
+.card-heading h3 { margin: 0; font-size: 17px; }
+.card-heading p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+.tip { background: #f0f5ff; padding: 12px; border-radius: 10px; font-size: 12px; color: #53688f; }
+.list-heading { margin-top: 25px; }
+
+.stat-card {
+  background: white;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.stat-card span { font-size: 24px; }
+.stat-card strong { font-size: 25px; color: var(--primary); }
+.stat-card small { color: var(--muted); }
+
+.student-item, .announcement-card, .rule-card {
+  background: white;
+  padding: 17px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.student-item { display: flex; align-items: center; gap: 12px; }
+.student-avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: #eaf0ff;
+  color: var(--primary);
+  font-weight: 800;
+}
+.student-info { flex: 1; min-width: 0; }
+.student-info strong, .announcement-card h3, .rule-card h3 { display: block; margin: 0 0 5px; }
+.student-info small, .meta { color: var(--muted); font-size: 12px; }
+
+.announcement-card { border-left: 4px solid var(--primary); }
+.announcement-card p, .rule-card p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; }
+.announcement-card h3, .rule-card h3 { font-size: 17px; }
+.meta { display: block; margin-top: 8px; }
+
+.action-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.action-btn {
+  border: 0;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.edit-btn { background: #e9f1ff; color: #2457d6; }
+.delete-btn { background: #fff0f0; color: #c32c3c; }
+
+.empty-state {
+  text-align: center;
+  color: var(--muted);
+  background: #fff;
+  border: 1px dashed #d5ddeb;
+  border-radius: 14px;
+  padding: 28px 15px;
+  margin: 12px 0;
+}
+
+footer { text-align: center; padding: 30px 10px 10px; color: var(--muted); }
+footer p { margin-bottom: 3px; font-weight: 700; }
+footer small { font-size: 12px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translate(-50%, 20px);
+  background: #17233d;
+  color: white;
+  padding: 12px 20px;
+  border-radius: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: .2s;
+  z-index: 99;
+  width: max-content;
+  max-width: 90%;
+  font-size: 13px;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (min-width: 700px) {
+  .menu-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .grade-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .section-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 480px) {
+  .app { padding: 12px; }
+  .topbar { padding: 17px; border-radius: 17px; }
+  .admin-badge { font-size: 10px; padding: 7px; }
+  .hero { padding: 25px 15px; }
+  .admin-card, .login-card, .notice-preview { padding: 16px; }
+  .two-inputs { grid-template-columns: 1fr; gap: 0; }
+  .student-item { align-items: flex-start; }
+}
+                                                  JS
+ const STORAGE = {
+  students: "wag_school_students_v1",
+  announcements: "wag_school_announcements_v1",
+  rules: "wag_school_rules_v1",
+  credentials: "wag_school_credentials_v1"
+};
+
+function loadData(key, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : JSON.parse(value);
+  } catch (error) {
+    return fallback;
+  }
+}
+
+let students = loadData(STORAGE.students, []);
+let announcements = loadData(STORAGE.announcements, []);
+let rules = loadData(STORAGE.rules, []);
+let credentials = loadData(STORAGE.credentials, {
+  username: "admin",
+  password: "Admin123!"
+});
+
+let isAdmin = false;
+let selectedGrade = "9";
+let selectedSection = "A";
+let editingAnnouncementId = null;
+let editingRuleId = null;
+let toastTimeout;
+
+function saveData(key, data) {
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+    return true;
+  } catch (error) {
+    notify("መረጃውን ማስቀመጥ አልተቻለም።");
+    return false;
+  }
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+function newId() {
+  return Date.now().toString(36) +
+    Math.random().toString(36).slice(2, 9);
+}
+
+function notify(message) {
+  const toast = document.getElementById("toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => {
+    toast.classList.remove("show");
+  }, 2800);
+}
+
+function showPage(pageId) {
+  if (pageId === "admin" && !isAdmin) {
+    pageId = "login";
+  }
+
+  document.querySelectorAll(".page").forEach(page => {
+    page.classList.toggle("active", page.id === pageId);
+  });
+
+  if (pageId === "students") renderStudents();
+  if (pageId === "announcements") renderAnnouncements();
+  if (pageId === "rules") renderRules();
+  if (pageId === "admin") renderDashboard();
+
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function adminLogin() {
+  const username = document.getElementById("loginUsername").value.trim();
+  const password = document.getElementById("loginPassword").value;
+
+  if (
+    username === credentials.username &&
+    password === credentials.password
+  ) {
+    isAdmin = true;
+    document.getElementById("loginUsername").value = "";
+    document.getElementById("loginPassword").value = "";
+    renderDashboard();
+    showPage("admin");
+    notify("በተሳካ ሁኔታ ገብተዋል!");
+  } else {
+    notify("Username ወይም Password ትክክል አይደለም።");
+  }
+}
+
+function logout() {
+  isAdmin = false;
+  cancelAnnouncementEdit();
+  cancelRuleEdit();
+  showPage("home");
+  notify("ከAdmin መለያ ወጥተዋል።");
+}
+
+function changeCredentials() {
+  if (!isAdmin) return;
+
+  const username = document.getElementById("newUsername").value.trim();
+  const password = document.getElementById("newPassword").value;
+
+  if (!username || password.length < 8) {
+    notify("Username ያስገቡ፤ Password ቢያንስ 8 ቁምፊ ይሁን።");
+    return;
+  }
+
+  const previous = credentials;
+  credentials = { username, password };
+
+  if (!saveData(STORAGE.credentials, credentials)) {
+    credentials = previous;
+    return;
+  }
+
+  document.getElementById("newUsername").value = "";
+  document.getElementById("newPassword").value = "";
+  notify("የAdmin መግቢያ መረጃ ተቀይሯል።");
+}
+
+// ---------------- STUDENTS ----------------
+
+function selectGrade(grade) {
+  selectedGrade = String(grade);
+  document.getElementById("selectedGradeText").textContent =
+    "Grade " + selectedGrade;
+
+  const grid = document.getElementById("sectionGrid");
+  grid.innerHTML = "";
+
+  "ABCDEFGHI".split("").forEach(section => {
+    const button = document.createElement("button");
+    button.textContent = "Section " + section;
+    button.onclick = () => selectSection(section);
+    grid.appendChild(button);
+  });
+
+  showPage("sections");
+}
+
+function selectSection(section) {
+  selectedSection = section;
+  document.getElementById("studentClassTitle").textContent =
+    `Grade ${selectedGrade} - Section ${selectedSection}`;
+  document.getElementById("studentSearch").value = "";
+  showPage("students");
+}
+
+function addStudent() {
+  if (!isAdmin) return;
+
+  const name = document.getElementById("studentName").value.trim();
+  const grade = document.getElementById("studentGrade").value;
+  const section = document.getElementById("studentSection").value;
+
+  if (!name || !grade || !section) {
+    notify("የተማሪውን ስም፣ Grade እና Section ያስገቡ።");
+    return;
+  }
+
+  const student = {
+    id: newId(),
+    name,
+    grade,
+    section,
+    createdAt: new Date().toISOString()
+  };
+
+  students.push(student);
+
+  if (!saveData(STORAGE.students, students)) {
+    students.pop();
+    return;
+  }
+
+  document.getElementById("studentName").value = "";
+  renderDashboard();
+  notify("ተማሪው ተጨምሯል።");
+}
+
+function renderStudents() {
+  const query = document.getElementById("studentSearch")
+    .value.trim().toLowerCase();
+
+  const filtered = students.filter(student =>
+    student.grade === selectedGrade &&
+    student.section === selectedSection &&
+    student.name.toLowerCase().includes(query)
+  );
+
+  const list = document.getElementById("studentList");
+
+  if (!filtered.length) {
+    list.innerHTML = '<div class="empty-state">👨‍🎓 ተማሪ አልተገኘም።</div>';
+    return;
+  }
+
+  list.innerHTML = filtered.map((student, index) => `
+    <div class="student-item">
+      <div class="student-avatar">${index + 1}</div>
+      <div class="student-info">
+        <strong>${escapeHTML(student.name)}</strong>
+        <small>Grade ${escapeHTML(student.grade)} · Section ${escapeHTML(student.section)}</small>
+      </div>
+    </div>
+  `).join("");
+}
+
+function renderAdminStudents() {
+  const query = document.getElementById("adminStudentSearch")
+    .value.trim().toLowerCase();
+
+  const filtered = students.filter(student =>
+    student.name.toLowerCase().includes(query) ||
+    student.grade.includes(query) ||
+    student.section.toLowerCase().includes(query)
+  );
+
+  const list = document.getElementById("adminStudentList");
+
+  if (!filtered.length) {
+    list.innerHTML = '<div class="empty-state">ተማሪ አልተገኘም።</div>';
+    return;
+  }
+
+  list.innerHTML = filtered.map(student => `
+    <div class="student-item">
+      <div class="student-avatar">🎓</div>
+      <div class="student-info">
+        <strong>${escapeHTML(student.name)}</strong>
+        <small>Grade ${escapeHTML(student.grade)} · Section ${escapeHTML(student.section)}</small>
+        <div class="action-row">
+          <button class="action-btn edit-btn"
+            onclick="editStudent('${student.id}')">✏️ Edit</button>
+          <button class="action-btn delete-btn"
+            onclick="deleteStudent('${student.id}')">🗑 Delete</button>
+        </div>
+      </div>
+    </div>
+  `).join("");
+}
+
+function editStudent(id) {
+  if (!isAdmin) return;
+
+  const student = students.find(item => item.id === id);
+  if (!student) return;
+
+  const name = prompt("አዲሱን ሙሉ ስም ያስገቡ፦", student.name);
+  if (name === null) return;
+
+  if (!name.trim()) {
+    notify("ስም ባዶ መሆን የለበትም።");
+    return;
+  }
+
+  const grade = prompt("Grade (9, 10, 11, 12):", student.grade);
+  if (grade === null) return;
+
+  if (!["9", "10", "11", "12"].includes(grade.trim())) {
+    notify("ትክክለኛ Grade ያስገቡ።");
+    return;
+  }
+
+  const section = prompt("Section (A-I):", student.section);
+  if (section === null) return;
+
+  if (!"ABCDEFGHI".includes(section.trim().toUpperCase()) ||
+      section.trim().length !== 1) {
+    notify("Section A እስከ I ይሁን።");
+    return;
+  }
+
+  const oldStudent = { ...student };
+  student.name = name.trim();
+  student.grade = grade.trim();
+  student.section = section.trim().toUpperCase();
+
+  if (!saveData(STORAGE.students, students)) {
+    Object.assign(student, oldStudent);
+    return;
+  }
+
+  renderDashboard();
+  renderStudents();
+  notify("የተማሪው መረጃ ተስተካክሏል።");
+}
+
+function deleteStudent(id) {
+  if (!isAdmin) return;
+
+  const student = students.find(item => item.id === id);
+  if (!student) return;
+
+  if (!confirm(`"${student.name}" ከዝርዝሩ ይሰረዝ?`)) return;
+
+  const previous = students;
+  students = students.filter(item => item.id !== id);
+
+  if (!saveData(STORAGE.students, students)) {
+    students = previous;
+    return;
+  }
+
+  renderDashboard();
+  renderStudents();
+  notify("ተማሪው ተሰርዟል።");
+}
+
+// ---------------- ANNOUNCEMENTS ----------------
+
+function addAnnouncement() {
+  if (!isAdmin) return;
+
+  const title = document.getElementById("announcementTitle").value.trim();
+  const text = document.getElementById("announcementText").value.trim();
+  const target = document.getElementById("announcementTarget").value;
+  const section = document.getElementById("announcementSection").value;
+
+  if (!title || !text) {
+    notify("የማስታወቂያ ርዕስና መልዕክት ያስገቡ።");
+    return;
+  }
+
+  const previous = announcements;
+
+  if (editingAnnouncementId) {
+    announcements = announcements.map(item =>
+      item.id === editingAnnouncementId
+        ? { ...item, title, text, target, section,
+            updatedAt: new Date().toISOString() }
+        : item
+    );
+  } else {
+    announcements.unshift({
+      id: newId(),
+      title,
+      text,
+      target,
+      section,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  if (!saveData(STORAGE.announcements, announcements)) {
+    announcements = previous;
+    return;
+  }
+
+  cancelAnnouncementEdit();
+  renderDashboard();
+  renderAnnouncements();
+  renderHomeAnnouncements();
+  notify("ማስታወቂያው ተቀምጧል።");
+}
+
+function startAnnouncementEdit(id) {
+  if (!isAdmin) return;
+
+  const item = announcements.find(a => a.id === id);
+  if (!item) return;
+
+  editingAnnouncementId = id;
+  document.getElementById("announcementTitle").value = item.title;
+  document.getElementById("announcementText").value = item.text;
+  document.getElementById("announcementTarget").value = item.target;
+  document.getElementById("announcementSection").value = item.section || "all";
+  document.getElementById("announcementFormHeading").textContent =
+    "✏️ ማስታወቂያ አስተካክል";
+  document.getElementById("announcementSubmit").textContent =
+    "💾 ለውጦችን አስቀምጥ";
+  document.getElementById("cancelAnnouncementEdit").classList.remove("hidden");
+
+  document.getElementById("announcementFormHeading")
+    .scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function cancelAnnouncementEdit() {
+  editingAnnouncementId = null;
+
+  ["announcementTitle", "announcementText"].forEach(id => {
+    const element = document.getElementById(id);
+    if (element) element.value = "";
+  });
+
+  const target = document.getElementById("announcementTarget");
+  const section = document.getElementById("announcementSection");
+
+  if (target) target.value = "all";
+  if (section) section.value = "all";
+
+  const heading = document.getElementById("announcementFormHeading");
+  const submit = document.getElementById("announcementSubmit");
+  const cancel = document.getElementById("cancelAnnouncementEdit");
+
+  if (heading) heading.textContent = "ማስታወቂያ ጨምር";
+  if (submit) submit.textContent = "📢 ማስታወቂያ ለጥፍ";
+  if (cancel) cancel.classList.add("hidden");
+}
+
+function deleteAnnouncement(id) {
+  if (!isAdmin) return;
+
+  const item = announcements.find(a => a.id === id);
+  if (!item || !confirm(`"${item.title}" ይሰረዝ?`)) return;
+
+  const previous = announcements;
+  announcements = announcements.filter(a => a.id !== id);
+
+  if (!saveData(STORAGE.announcements, announcements)) {
+    announcements = previous;
+    return;
+  }
+
+  if (editingAnnouncementId === id) cancelAnnouncementEdit();
+
+  renderDashboard();
+  renderAnnouncements();
+  renderHomeAnnouncements();
+  notify("ማስታወቂያው ተሰርዟል።");
+}
+
+function audienceLabel(item) {
+  const grade = item.target === "all"
+    ? "ሁሉም Grades"
+    : "Grade " + item.target;
+
+  const section = item.section && item.section !== "all"
+    ? " · Section " + item.section
+    : "";
+
+  return grade + section;
+}
+
+function formatDate(date) {
+  if (!date) return "";
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleString();
+}
+
+function announcementCard(item, admin = false) {
+  return `
+    <article class="announcement-card">
+      <h3>📢 ${escapeHTML(item.title)}</h3>
+      <p>${escapeHTML(item.text)}</p>
+      <span class="meta">🎯 ${escapeHTML(audienceLabel(item))}</span>
+      <span class="meta">🕒 ${escapeHTML(formatDate(item.updatedAt || item.createdAt))}</span>
+      ${admin ? `
+        <div class="action-row">
+          <button class="action-btn edit-btn"
+            onclick="startAnnouncementEdit('${item.id}')">✏️ Edit</button>
+          <button class="action-btn delete-btn"
+            onclick="deleteAnnouncement('${item.id}')">🗑 Delete</button>
+        </div>
+      ` : ""}
+    </article>
+  `;
+}
+
+function renderAnnouncements() {
+  const list = document.getElementById("announcementList");
+  if (!list) return;
+
+  list.innerHTML = announcements.length
+    ? announcements.map(item => announcementCard(item)).join("")
+    : '<div class="empty-state">📭 ምንም ማስታወቂያ የለም።</div>';
+}
+
+function renderAdminAnnouncements() {
+  const list = document.getElementById("adminAnnouncementList");
+  if (!list) return;
+
+  list.innerHTML = announcements.length
+    ? announcements.map(item => announcementCard(item, true)).join("")
+    : '<div class="empty-state">ገና ማስታወቂያ አልተለጠፈም።</div>';
+}
+
+function renderHomeAnnouncements() {
+  const list = document.getElementById("homeAnnouncements");
+  if (!list) return;
+
+  list.innerHTML = announcements.length
+    ? announcements.slice(0, 3).map(item => announcementCard(item)).join("")
+    : '<div class="empty-state">አዲስ ማስታወቂያ ሲኖር እዚህ ይታያል።</div>';
+}
+
+// ---------------- SCHOOL RULES ----------------
+
+function addRule() {
+  if (!isAdmin) return;
+
+  const title = document.getElementById("ruleTitle").value.trim();
+  const text = document.getElementById("ruleText").value.trim();
+
+  if (!title || !text) {
+    notify("የህጉን ርዕስና ዝርዝር ያስገቡ።");
+    return;
+  }
+
+  const previous = rules;
+
+  if (editingRuleId) {
+    rules = rules.map(rule =>
+      rule.id === editingRuleId
+        ? { ...rule, title, text, updatedAt: new Date().toISOString() }
+        : rule
+    );
+  } else {
+    rules.push({
+      id: newId(),
+      title,
+      text,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  if (!saveData(STORAGE.rules, rules)) {
+    rules = previous;
+    return;
+  }
+
+  cancelRuleEdit();
+  renderDashboard();
+  renderRules();
+  notify("የትምህርት ቤቱ ህግ ተቀምጧል።");
+}
+
+function startRuleEdit(id) {
+  if (!isAdmin) return;
+
+  const rule = rules.find(item => item.id === id);
+  if (!rule) return;
+
+  editingRuleId = id;
+  document.getElementById("ruleTitle").value = rule.title;
+  document.getElementById("ruleText").value = rule.text;
+  document.getElementById("ruleFormHeading").textContent =
+    "✏️ ህግ አስተካክል";
+  document.getElementById("ruleSubmit").textContent =
+    "💾 ለውጦችን አስቀምጥ";
+  document.getElementById("cancelRuleEdit").classList.remove("hidden");
+
+  document.getElementById("ruleFormHeading")
+    .scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function cancelRuleEdit() {
+  editingRuleId = null;
+
+  const title = document.getElementById("ruleTitle");
+  const text = document.getElementById("ruleText");
+  const heading = document.getElementById("ruleFormHeading");
+  const submit = document.getElementById("ruleSubmit");
+  const cancel = document.getElementById("cancelRuleEdit");
+
+  if (title) title.value = "";
+  if (text) text.value = "";
+  if (heading) heading.textContent = "የትምህርት ቤት ህግ ጨምር";
+  if (submit) submit.textContent = "➕ ህግ ጨምር";
+  if (cancel) cancel.classList.add("hidden");
+}
+
+function deleteRule(id) {
+  if (!isAdmin) return;
+
+  const rule = rules.find(item => item.id === id);
+  if (!rule || !confirm(`"${rule.title}" የሚለው ህግ ይሰረዝ?`)) return;
+
+  const previous = rules;
+  rules = rules.filter(item => item.id !== id);
+
+  if (!saveData(STORAGE.rules, rules)) {
+    rules = previous;
+    return;
+  }
+
+  if (editingRuleId === id) cancelRuleEdit();
+
+  renderDashboard();
+  renderRules();
+  notify("ህጉ ተሰርዟል።");
+}
+
+function ruleCard(rule, admin = false) {
+  return `
+    <article class="rule-card">
+      <h3>📜 ${escapeHTML(rule.title)}</h3>
+      <p>${escapeHTML(rule.text)}</p>
+      ${admin ? `
+        <div class="action-row">
+          <button class="action-btn edit-btn"
+            onclick="startRuleEdit('${rule.id}')">✏️ Edit</button>
+          <button class="action-btn delete-btn"
+            onclick="deleteRule('${rule.id}')">🗑 Delete</button>
+        </div>
+      ` : ""}
+    </article>
+  `;
+}
+
+function renderRules() {
+  const list = document.getElementById("schoolRulesList");
+  if (!list) return;
+
+  list.innerHTML = rules.length
+    ? rules.map(rule => ruleCard(rule)).join("")
+    : '<div class="empty-state">📜 የትምህርት ቤቱ ህጎች ገና አልተጨመሩም።</div>';
+}
+
+function renderAdminRules() {
+  const list = document.getElementById("adminRulesList");
+  if (!list) return;
+
+  list.innerHTML = rules.length
+    ? rules.map(rule => ruleCard(rule, true)).join("")
+    : '<div class="empty-state">ገና ህግ አልተጨመረም።</div>';
+}
+
+// ---------------- DASHBOARD ----------------
+
+function renderDashboard() {
+  if (!isAdmin) return;
+
+  document.getElementById("studentCount").textContent = students.length;
+  document.getElementById("announcementCount").textContent = announcements.length;
+  document.getElementById("ruleCount").textContent = rules.length;
+
+  renderAdminStudents();
+  renderAdminAnnouncements();
+  renderAdminRules();
+  renderHomeAnnouncements();
+}
+
+// INITIAL DISPLAY
+renderAnnouncements();
+renderRules();
+renderHomeAnnouncements();
+const SUPABASE_URL = 'https://txuofjmtktoujoqaatmd.supabase.co';
+
+const SUPABASE_PUBLISHABLE_KEY =
+  'sb_publishable_2dkvxyM4rEapThNCu39Sag_DcC1hf4R';
+
+const supabaseClient = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY
+);
+
+console.log('Supabase connected!');
+async function testStudentsConnection() {
+  const { data, error } = await supabaseClient
+    .from('students')
+    .select('id, full_name, grade, section')
+    .limit(5);
+
+  if (error) {
+    console.error('Database error:', error.message);
+    return;
+  }
+
+  console.log('Students data:', data);
+}
+
+testStudentsConnection();
+async function checkAdminLogin() {
+  const { data, error } = await supabaseClient.auth.getUser();
+
+  if (error) {
+    console.error('Authentication error:', error.message);
+    return;
+  }
+
+  if (data.user) {
+    console.log('Logged in email:', data.user.email);
+  } else {
+    console.log('No admin logged in yet.');
+  }
+}
+
+checkAdminLogin();
+async function loadSchoolAnnouncements() {
+  const { data, error } = await supabaseClient
+    .from('announcements')
+    .select('id, title, message, grade, section, created_at')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error('Announcement error:', error.message);
+    return;
+  }
+
+  console.log('School announcements:', data);
+}
+loadSchoolAnnouncements()

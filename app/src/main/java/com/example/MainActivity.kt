@@ -1,0 +1,512 @@
+package com.example
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.notification.NotificationHelper
+import com.example.ui.SchoolViewModel
+import com.example.ui.Screen
+import com.example.ui.components.SchoolTopBar
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AdminLoginScreen
+import com.example.ui.screens.AnnouncementsScreen
+import com.example.ui.screens.BooksGradesScreen
+import com.example.ui.screens.BooksListScreen
+import com.example.ui.screens.GradesScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.NotesScreen
+import com.example.ui.screens.PdfReaderScreen
+import com.example.ui.screens.RulesScreen
+import com.example.ui.screens.SectionsScreen
+import com.example.ui.screens.StudentsScreen
+import com.example.ui.screens.UsefulLinksScreen
+import com.example.ui.screens.WelcomeScreen
+import com.example.ui.theme.MyApplicationTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: SchoolViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        handleNotificationIntent(intent)
+
+        setContent {
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+            val isSystemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val isDarkTheme = when (themeMode) {
+                com.example.ui.theme.ThemeMode.SYSTEM -> isSystemDark
+                com.example.ui.theme.ThemeMode.LIGHT -> false
+                com.example.ui.theme.ThemeMode.DARK -> true
+            }
+
+            // Ensure status bar icons (clock, battery, Wi-Fi) are clearly visible with white/light icons over the rich school blue/dark header
+            androidx.compose.runtime.DisposableEffect(isDarkTheme) {
+                val window = this@MainActivity.window
+                val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                // TopBar is dark blue (SchoolPrimary/gradient) in both themes, so status bar icons should be light (white)
+                insetsController.isAppearanceLightStatusBars = false
+                onDispose {}
+            }
+
+            MyApplicationTheme(darkTheme = isDarkTheme, appLanguage = appLanguage) {
+                MainAppContent(
+                    viewModel = viewModel,
+                    themeMode = themeMode,
+                    appLanguage = appLanguage,
+                    isDarkTheme = isDarkTheme
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val destination = intent?.getStringExtra("navigate_to") ?: return
+        val grade = intent.getStringExtra("grade")
+        val section = intent.getStringExtra("section")
+        // Clear consumed extras so configuration changes or activity restarts never jump unexpectedly
+        intent.removeExtra("navigate_to")
+        intent.removeExtra("grade")
+        intent.removeExtra("section")
+        setIntent(intent)
+        when (destination) {
+            "announcements" -> viewModel.navigateTo(Screen.Announcements)
+            "rules" -> viewModel.navigateTo(Screen.Rules)
+            "links" -> viewModel.navigateTo(Screen.UsefulLinks)
+            "notes" -> viewModel.navigateTo(Screen.Notes)
+            "books" -> {
+                if (!grade.isNullOrBlank()) {
+                    viewModel.navigateTo(Screen.BooksList(grade))
+                } else {
+                    viewModel.navigateTo(Screen.BooksGrades)
+                }
+            }
+            "students" -> {
+                val safeGrade = grade?.takeIf { it.isNotBlank() } ?: "9"
+                val safeSection = section?.takeIf { it.isNotBlank() } ?: "A"
+                viewModel.navigateTo(Screen.Students(safeGrade, safeSection))
+            }
+        }
+    }
+}
+
+@Composable
+fun MainAppContent(
+    viewModel: SchoolViewModel,
+    themeMode: com.example.ui.theme.ThemeMode,
+    appLanguage: com.example.ui.theme.AppLanguage,
+    isDarkTheme: Boolean
+) {
+    val context = LocalContext.current
+    val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
+    val isAdminLoggedIn by viewModel.isAdminLoggedIn.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var isTransitionSettling by remember { mutableStateOf(false) }
+    var hasRenderedFirstScreen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentScreen) {
+        if (!hasRenderedFirstScreen) {
+            hasRenderedFirstScreen = true
+        } else {
+            isTransitionSettling = true
+            kotlinx.coroutines.delay(280L)
+            isTransitionSettling = false
+        }
+    }
+
+    // Request Notification permission for Android 13+ (API 33+) without blocking Frame 1
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            Toast.makeText(context, "የኖቲፊኬሽን ፈቃድ ተፈቅዷል!", Toast.LENGTH_SHORT).show()
+            com.example.notification.FcmHelper.subscribeToTopics(context)
+            viewModel.sendWelcomeNotification(context)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1200L)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (!NotificationHelper.hasNotificationPermission(context)) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    viewModel.sendWelcomeNotification(context)
+                }
+            }
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                viewModel.sendWelcomeNotification(context)
+            }
+        }
+    }
+
+    // Handle Toast Events
+    LaunchedEffect(Unit) {
+        viewModel.toastEvent.collect { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val topBarTitle = when (currentScreen) {
+        is Screen.Welcome -> "Wag Seyum Admasu Wosen"
+        is Screen.Home -> "Wag Seyum Admasu Wosen"
+        is Screen.Grades -> appLanguage.pick("ክፍል ምረጡ (Grades)", "Select Grade (Grades 9–12)")
+        is Screen.Sections -> appLanguage.pick("Section ይምረጡ", "Select Section")
+        is Screen.Students -> appLanguage.pick("የተማሪዎች ዝርዝር", "Students List")
+        is Screen.Announcements -> appLanguage.pick("የትምህርት ቤት ማስታወቂያዎች", "School Announcements")
+        is Screen.Rules -> appLanguage.pick("የትምህርት ቤት ህጎች", "School Rules")
+        is Screen.UsefulLinks -> appLanguage.pick("ጠቃሚ ሊንኮች (Useful Links)", "Useful Links")
+        is Screen.Notes -> appLanguage.pick("Notes / ኖት ቡክ", "Student Notebook")
+        is Screen.AdminLogin -> "Admin Login"
+        is Screen.AdminDashboard -> "Admin Dashboard"
+        is Screen.BooksGrades -> appLanguage.pick("የተማሪዎች መጽሐፍት", "Student Textbooks")
+        is Screen.BooksList -> appLanguage.pick("${(currentScreen as Screen.BooksList).grade}ኛ ክፍል መጽሐፍት", "Grade ${(currentScreen as Screen.BooksList).grade} Textbooks")
+        is Screen.PdfReader -> (currentScreen as Screen.PdfReader).title
+    }
+
+    val topBarSubtitle = when (currentScreen) {
+        is Screen.Welcome -> appLanguage.pick("ዋግ ሰዩም አድማሱ ወሰን ት/ቤት", "General Secondary & Preparatory School")
+        is Screen.Home -> appLanguage.pick("ዋና ማውጫ • ዋግ ሰዩም አድማሱ ወሰን ት/ቤት", "Main Menu • Wag Seyum Admasu Wosen School")
+        is Screen.Grades -> appLanguage.pick("ከ9ኛ እስከ 12ኛ ክፍል", "Grades 9 through 12")
+        is Screen.Sections -> appLanguage.pick("ክፍል ይምረጡ", "Choose a section")
+        is Screen.Students -> appLanguage.pick("ተማሪዎችን ይፈልጉ", "Search students")
+        is Screen.Announcements -> appLanguage.pick("አዳዲስ መረጃዎች", "Latest school updates")
+        is Screen.Rules -> appLanguage.pick("ደንቦችና መመሪያዎች", "Regulations & guidelines")
+        is Screen.UsefulLinks -> appLanguage.pick("ይፋዊ ድረ-ገጾችና መረጃዎች", "Official websites & resources")
+        is Screen.Notes -> appLanguage.pick("የግል ማስታወሻ ደብተር", "Personal study notes")
+        is Screen.AdminLogin -> appLanguage.pick("የአስተዳደር መግቢያ", "Administration sign-in")
+        is Screen.AdminDashboard -> appLanguage.pick("መረጃዎችን አስተዳድር", "Manage school records")
+        is Screen.BooksGrades -> appLanguage.pick("የመማሪያ መጽሐፍትን ያውርዱ", "Download offline PDF textbooks")
+        is Screen.BooksList -> appLanguage.pick("መጽሐፍትን በኦፍላይን ያንብቡ", "Read textbooks offline")
+        is Screen.PdfReader -> "PDF Reader"
+    }
+
+    val showBackButton = currentScreen !is Screen.Welcome
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            SchoolTopBar(
+                title = topBarTitle,
+                subtitle = topBarSubtitle,
+                isOnline = isOnline,
+                isSyncing = isSyncing,
+                showBackButton = showBackButton,
+                isAdmin = isAdminLoggedIn,
+                isDarkTheme = isDarkTheme,
+                themeMode = themeMode,
+                appLanguage = appLanguage,
+                onBackClick = { viewModel.goBackFromUi() },
+                onRefreshClick = { viewModel.syncData(context, forceSyncStudents = true) },
+                onNotificationClick = { viewModel.testInstantNotification(context) },
+                onThemeSelect = { viewModel.setThemeMode(it) },
+                onLanguageSelect = { viewModel.setAppLanguage(it) }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            when (val screen = currentScreen) {
+                is Screen.Welcome -> {
+                    WelcomeScreen(
+                        appLanguage = appLanguage,
+                        onLanguageChange = { viewModel.setAppLanguage(it) },
+                        onEnterApp = { viewModel.navigateFromUi(Screen.Home) }
+                    )
+                }
+
+                is Screen.Home -> {
+                    val announcements by viewModel.allAnnouncements.collectAsStateWithLifecycle()
+                    val photoDownloadMap by viewModel.photoDownloadProgressMap.collectAsStateWithLifecycle()
+                    val voiceDownloadMap by viewModel.voiceDownloadProgressMap.collectAsStateWithLifecycle()
+                    HomeScreen(
+                        announcements = announcements,
+                        photoDownloadProgressMap = photoDownloadMap,
+                        voiceDownloadProgressMap = voiceDownloadMap,
+                        onDownloadPhoto = { ann, ctx, onDone ->
+                            viewModel.downloadAnnouncementPhoto(ann, ctx, onDone)
+                        },
+                        onDownloadVoice = { ann, ctx, onReady ->
+                            viewModel.downloadAnnouncementVoice(ann, ctx, onReady)
+                        },
+                        themeMode = themeMode,
+                        onThemeChange = { viewModel.setThemeMode(it) },
+                        appLanguage = appLanguage,
+                        onLanguageChange = { viewModel.setAppLanguage(it) },
+                        isSyncing = isSyncing,
+                        onNavigateToGrades = { viewModel.navigateFromUi(Screen.Grades) },
+                        onNavigateToAnnouncements = { viewModel.navigateFromUi(Screen.Announcements) },
+                        onNavigateToRules = { viewModel.navigateFromUi(Screen.Rules) },
+                        onNavigateToBooks = { viewModel.navigateFromUi(Screen.BooksGrades) },
+                        onNavigateToBooksForGrade = { grade -> viewModel.navigateFromUi(Screen.BooksList(grade)) },
+                        onNavigateToUsefulLinks = { viewModel.navigateFromUi(Screen.UsefulLinks) },
+                        onNavigateToNotes = { viewModel.navigateFromUi(Screen.Notes) },
+                        onNavigateToAdmin = { viewModel.navigateFromUi(Screen.AdminDashboard) },
+                        onTestNotification = { viewModel.testInstantNotification(context) },
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.Grades -> {
+                    val gradeCounts by viewModel.gradeCounts.collectAsStateWithLifecycle()
+                    GradesScreen(
+                        gradeCounts = gradeCounts,
+                        isSyncing = isSyncing,
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onGradeSelected = { grade ->
+                            viewModel.navigateFromUi(Screen.Sections(grade))
+                        },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.Sections -> {
+                    val sectionCounts by remember(screen.grade) {
+                        viewModel.sectionCountsFlow(screen.grade)
+                    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    SectionsScreen(
+                        grade = screen.grade,
+                        sectionCounts = sectionCounts,
+                        isSyncing = isSyncing,
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onSectionSelected = { section ->
+                            viewModel.navigateFromUi(Screen.Students(screen.grade, section))
+                        },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.Students -> {
+                    val students by remember(screen.grade, screen.section) {
+                        viewModel.studentsForSectionFlow(screen.grade, screen.section)
+                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+                    StudentsScreen(
+                        grade = screen.grade,
+                        section = screen.section,
+                        students = students,
+                        isSyncing = isSyncing,
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.Announcements -> {
+                    val announcements by viewModel.allAnnouncements.collectAsStateWithLifecycle()
+                    val photoDownloadMap by viewModel.photoDownloadProgressMap.collectAsStateWithLifecycle()
+                    val voiceDownloadMap by viewModel.voiceDownloadProgressMap.collectAsStateWithLifecycle()
+                    AnnouncementsScreen(
+                        announcements = announcements,
+                        photoDownloadProgressMap = photoDownloadMap,
+                        voiceDownloadProgressMap = voiceDownloadMap,
+                        onDownloadPhoto = { ann, ctx, onDone ->
+                            viewModel.downloadAnnouncementPhoto(ann, ctx, onDone)
+                        },
+                        onDownloadVoice = { ann, ctx, onReady ->
+                            viewModel.downloadAnnouncementVoice(ann, ctx, onReady)
+                        },
+                        isSyncing = isSyncing,
+                        onTestNotification = { viewModel.testInstantNotification(context) },
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.Rules -> {
+                    val rules by viewModel.allRules.collectAsStateWithLifecycle()
+                    RulesScreen(
+                        rules = rules,
+                        isSyncing = isSyncing,
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.UsefulLinks -> {
+                    val usefulLinks by viewModel.allUsefulLinks.collectAsStateWithLifecycle()
+                    UsefulLinksScreen(
+                        links = usefulLinks,
+                        isSyncing = isSyncing,
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.Notes -> {
+                    val notes by viewModel.allNotes.collectAsStateWithLifecycle()
+                    NotesScreen(
+                        notes = notes,
+                        onSaveNote = { id, title, content, subject, colorIndex ->
+                            viewModel.saveNote(id, title, content, subject, colorIndex)
+                        },
+                        onDeleteNote = { id -> viewModel.deleteNote(id) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.BooksGrades -> {
+                    val textbooks by viewModel.allTextbooks.collectAsStateWithLifecycle()
+                    BooksGradesScreen(
+                        textbooks = textbooks,
+                        isSyncing = isSyncing,
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onGradeSelected = { grade ->
+                            viewModel.navigateFromUi(Screen.BooksList(grade))
+                        },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.BooksList -> {
+                    val textbooks by viewModel.allTextbooks.collectAsStateWithLifecycle()
+                    val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
+                    BooksListScreen(
+                        grade = screen.grade,
+                        textbooks = textbooks,
+                        downloadProgressMap = downloadProgressMap,
+                        isSyncing = isSyncing,
+                        onDownloadBook = { book, ctx ->
+                            viewModel.downloadOrInstallTextbook(book, ctx)
+                        },
+                        onOpenBook = { book ->
+                            val path = book.localFilePath ?: ""
+                            viewModel.navigateFromUi(Screen.PdfReader(book.id, book.title, path, screen.grade))
+                        },
+                        onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.PdfReader -> {
+                    PdfReaderScreen(
+                        title = screen.title,
+                        filePath = screen.filePath,
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.AdminLogin -> {
+                    AdminLoginScreen(
+                        onLogin = { u, p -> viewModel.login(u, p) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.AdminDashboard -> {
+                    val studentCount by viewModel.studentCount.collectAsStateWithLifecycle()
+                    val announcements by viewModel.allAnnouncements.collectAsStateWithLifecycle()
+                    val rules by viewModel.allRules.collectAsStateWithLifecycle()
+                    val textbooks by viewModel.allTextbooks.collectAsStateWithLifecycle()
+                    val usefulLinks by viewModel.allUsefulLinks.collectAsStateWithLifecycle()
+                    val adminCredentials by viewModel.adminCredentials.collectAsStateWithLifecycle()
+                    val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
+                    val announcementUploadProgress by viewModel.announcementUploadProgress.collectAsStateWithLifecycle()
+                    AdminDashboardScreen(
+                        studentsFlow = viewModel.allStudents,
+                        studentCount = studentCount,
+                        announcements = announcements,
+                        rules = rules,
+                        textbooks = textbooks,
+                        usefulLinks = usefulLinks,
+                        adminCredentials = adminCredentials,
+                        themeMode = themeMode,
+                        onThemeChange = { viewModel.setThemeMode(it) },
+                        onAddStudent = { n, g, s, ctx -> viewModel.addStudent(n, g, s, ctx) },
+                        onUpdateStudent = { id, n, g, s -> viewModel.updateStudent(id, n, g, s) },
+                        onDeleteStudent = { s -> viewModel.deleteStudent(s) },
+                        onAddAnnouncement = { t, m, g, s, n, img, voicePath, voiceDur, ctx ->
+                            viewModel.addAnnouncement(t, m, g, s, n, img, voicePath, voiceDur, ctx)
+                        },
+                        onUpdateAnnouncement = { id, t, m, g, s, img -> viewModel.updateAnnouncement(id, t, m, g, s, img, context) },
+                        onDeleteAnnouncement = { id -> viewModel.deleteAnnouncement(id) },
+                        onAddRule = { t, m, ctx -> viewModel.addRule(t, m, ctx) },
+                        onUpdateRule = { id, t, m, ctx -> viewModel.updateRule(id, t, m, ctx) },
+                        onDeleteRule = { id -> viewModel.deleteRule(id) },
+                        onUploadTextbook = { t, s, g, u, ctx -> viewModel.uploadTextbook(t, s, g, u, ctx) },
+                        onDeleteTextbook = { id, path -> viewModel.deleteTextbook(id, path) },
+                        onAddUsefulLink = { t, u, d, c, ctx -> viewModel.addUsefulLink(t, u, d, c, ctx) },
+                        onUpdateUsefulLink = { id, t, u, d, c -> viewModel.updateUsefulLink(id, t, u, d, c) },
+                        onDeleteUsefulLink = { id -> viewModel.deleteUsefulLink(id) },
+                        uploadProgress = uploadProgress,
+                        onDismissUploadProgress = { viewModel.clearUploadProgress() },
+                        announcementUploadProgress = announcementUploadProgress,
+                        onDismissAnnouncementUploadProgress = { viewModel.clearAnnouncementUploadProgress() },
+                        onDeleteSampleBooks = { viewModel.deleteSampleBooks(context) },
+                        onClearAllBooks = { viewModel.clearAllBooks(context) },
+                        onChangeCredentials = { u, p -> viewModel.changeCredentials(u, p) },
+                        onRestoreDefaultCredentials = { viewModel.restoreDefaultCredentials() },
+                        onRefreshData = { viewModel.syncData(context, forceSyncStudents = true) },
+                        onUploadAllToCloud = { viewModel.uploadAllToCloud() },
+                        onTestNotification = { viewModel.testInstantNotification(context) },
+                        onLogout = { viewModel.logout() },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+            }
+
+            if (isTransitionSettling) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(currentScreen) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                )
+            }
+        }
+
+    }
+}
