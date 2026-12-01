@@ -325,6 +325,15 @@ fun AppUpdateDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
+                            Text(
+                                text = lang.pick(
+                                    "ማሳሰቢያ፡ 'package conflicts' ካለ የቀድሞውን አፕ አንዴ Uninstall አድርገው ከGitHub Releases ይጫኑ።",
+                                    "Note: If Android shows 'package conflicts', uninstall the old test build once and install from GitHub Releases."
+                                ),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
 
