@@ -1,7 +1,9 @@
 package com.example.util
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -22,6 +24,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
@@ -32,6 +35,7 @@ data class RemoteAppRelease(
     val versionName: String,
     val apkUrl: String,
     val apkSizeBytes: Long = 0L,
+    val certSha256: String = "",
     val releaseNotes: String = "",
     val publishedAt: String = ""
 )
@@ -66,7 +70,8 @@ sealed interface AppUpdateStatus {
     data class ReadyToInstall(
         val release: RemoteAppRelease,
         val apkFilePath: String,
-        val needsUnknownSourcePermission: Boolean
+        val needsUnknownSourcePermission: Boolean,
+        val signatureMismatch: Boolean = false
     ) : AppUpdateStatus
 
     data class Error(
@@ -103,8 +108,23 @@ sealed interface UpdateCheckOutcome {
     ) : UpdateCheckOutcome
 }
 
+data class PendingDownloadedUpdate(
+    val release: RemoteAppRelease,
+    val apkFile: File,
+    val awaitingPermissionReturn: Boolean
+)
+
 object AppUpdater {
     private const val TAG = "AppUpdater"
+    private const val PREFS_NAME = "wag_app_updater_prefs"
+    private const val KEY_VERSION_CODE = "pending_version_code"
+    private const val KEY_VERSION_NAME = "pending_version_name"
+    private const val KEY_APK_URL = "pending_apk_url"
+    private const val KEY_APK_SIZE = "pending_apk_size"
+    private const val KEY_CERT_SHA256 = "pending_cert_sha256"
+    private const val KEY_APK_PATH = "pending_apk_path"
+    private const val KEY_AWAITING_PERMISSION = "pending_awaiting_permission"
+
     private const val REPO_SLUG = "melakuashagre0-collab/-"
     private const val UPDATE_JSON_URL =
         "https://github.com/$REPO_SLUG/releases/download/latest-apk/app-update.json"
@@ -149,6 +169,117 @@ object AppUpdater {
         return String.format(Locale.US, "%.1f MB", mb)
     }
 
+    fun getInstalledSigningSha256(context: Context): String? {
+        return try {
+            val pm = context.packageManager
+            val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val pInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val sigs = pInfo.signingInfo?.apkContentsSigners
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                val pInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                pInfo.signatures?.firstOrNull()?.toByteArray()
+            }
+            if (certBytes == null) return null
+            val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+            digest.joinToString(":") { b -> String.format(Locale.US, "%02X", b) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun hasSignatureMismatch(context: Context, release: RemoteAppRelease): Boolean {
+        val remoteCert = release.certSha256.trim().uppercase(Locale.US)
+        if (remoteCert.isEmpty()) return false
+        val localCert = getInstalledSigningSha256(context)?.trim()?.uppercase(Locale.US) ?: return false
+        return remoteCert != localCert
+    }
+
+    fun saveDownloadedRelease(
+        context: Context,
+        release: RemoteAppRelease,
+        apkFile: File,
+        awaitingPermission: Boolean
+    ) {
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putInt(KEY_VERSION_CODE, release.versionCode)
+                .putString(KEY_VERSION_NAME, release.versionName)
+                .putString(KEY_APK_URL, release.apkUrl)
+                .putLong(KEY_APK_SIZE, release.apkSizeBytes)
+                .putString(KEY_CERT_SHA256, release.certSha256)
+                .putString(KEY_APK_PATH, apkFile.absolutePath)
+                .putBoolean(KEY_AWAITING_PERMISSION, awaitingPermission)
+                .commit()
+        } catch (_: Exception) {}
+    }
+
+    fun setAwaitingInstallPermission(context: Context, awaiting: Boolean) {
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_AWAITING_PERMISSION, awaiting)
+                .commit()
+        } catch (_: Exception) {}
+    }
+
+    fun clearPendingUpdate(context: Context) {
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .clear()
+                .apply()
+            File(context.cacheDir, "updates").listFiles()?.forEach { file ->
+                runCatching { file.delete() }
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun loadPendingDownloadedRelease(context: Context): PendingDownloadedUpdate? {
+        return try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedCode = prefs.getInt(KEY_VERSION_CODE, 0)
+            val savedPath = prefs.getString(KEY_APK_PATH, null) ?: return null
+            val (currentCode, _) = getCurrentVersionInfo(context)
+
+            if (savedCode <= 0 || savedCode <= currentCode) {
+                clearPendingUpdate(context)
+                return null
+            }
+
+            val file = File(savedPath)
+            if (!isValidApkFile(file)) {
+                clearPendingUpdate(context)
+                return null
+            }
+
+            val release = RemoteAppRelease(
+                versionCode = savedCode,
+                versionName = prefs.getString(KEY_VERSION_NAME, "1.0.$savedCode") ?: "1.0.$savedCode",
+                apkUrl = prefs.getString(KEY_APK_URL, DEFAULT_APK_URL) ?: DEFAULT_APK_URL,
+                apkSizeBytes = prefs.getLong(KEY_APK_SIZE, file.length()),
+                certSha256 = prefs.getString(KEY_CERT_SHA256, "") ?: "",
+                releaseNotes = "Wag Seyum School"
+            )
+            PendingDownloadedUpdate(
+                release = release,
+                apkFile = file,
+                awaitingPermissionReturn = prefs.getBoolean(KEY_AWAITING_PERMISSION, false)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun findCachedApkForRelease(context: Context, release: RemoteAppRelease): File? {
+        val pending = loadPendingDownloadedRelease(context) ?: return null
+        return if (pending.release.versionCode == release.versionCode && isValidApkFile(pending.apkFile)) {
+            pending.apkFile
+        } else {
+            null
+        }
+    }
+
     fun parseUpdateJson(rawJson: String): RemoteAppRelease? {
         return try {
             val obj = JSONObject(rawJson.trim())
@@ -157,6 +288,7 @@ object AppUpdater {
             val versionName = obj.optString("versionName", "1.0.$versionCode").ifBlank { "1.0.$versionCode" }
             val apkUrl = obj.optString("apkUrl", DEFAULT_APK_URL).ifBlank { DEFAULT_APK_URL }
             val apkSizeBytes = obj.optLong("apkSizeBytes", 0L).coerceAtLeast(0L)
+            val certSha256 = obj.optString("certSha256", "").trim()
             val releaseNotes = obj.optString("releaseNotes", "").trim()
             val publishedAt = obj.optString("publishedAt", "").trim()
             RemoteAppRelease(
@@ -164,6 +296,7 @@ object AppUpdater {
                 versionName = versionName,
                 apkUrl = apkUrl,
                 apkSizeBytes = apkSizeBytes,
+                certSha256 = certSha256,
                 releaseNotes = releaseNotes,
                 publishedAt = publishedAt
             )
@@ -249,6 +382,7 @@ object AppUpdater {
                     currentVersionCode = currentCode
                 )
             } else {
+                clearPendingUpdate(context)
                 UpdateCheckOutcome.UpToDate(
                     currentVersionName = currentName,
                     currentVersionCode = currentCode
@@ -290,10 +424,15 @@ object AppUpdater {
         onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
+            // Reuse already downloaded valid APK for the same versionCode if present
+            findCachedApkForRelease(context, release)?.let { cachedFile ->
+                onProgress(100, cachedFile.length(), cachedFile.length())
+                return@withContext Result.success(cachedFile)
+            }
+
             val updatesDir = File(context.cacheDir, "updates").apply {
                 if (!exists()) mkdirs()
             }
-            // Clear stale APKs/temp files before starting
             updatesDir.listFiles()?.forEach { file ->
                 runCatching { file.delete() }
             }
@@ -401,13 +540,14 @@ object AppUpdater {
     }
 
     fun openUnknownSourcesSettings(context: Context) {
+        setAwaitingInstallPermission(context, true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${context.packageName}")
                 ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
                 return
@@ -418,9 +558,31 @@ object AppUpdater {
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:${context.packageName}")
             ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(fallback)
+        } catch (_: Exception) {}
+    }
+
+    fun openAppDetailsSettings(context: Context) {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {}
+    }
+
+    fun openReleaseInBrowser(context: Context, url: String) {
+        try {
+            val targetUrl = url.ifBlank { DEFAULT_APK_URL }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
         } catch (_: Exception) {}
     }
 
@@ -435,7 +597,7 @@ object AppUpdater {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
             true

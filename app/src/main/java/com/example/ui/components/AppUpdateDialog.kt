@@ -18,8 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -58,7 +60,9 @@ fun AppUpdateDialog(
     onStartDownload: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onInstallNow: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenAppDetailsSettings: () -> Unit = {},
+    onOpenReleaseInBrowser: (String) -> Unit = {}
 ) {
     if (!updateState.showDialog) return
     val lang = LocalAppLanguage.current
@@ -85,11 +89,23 @@ fun AppUpdateDialog(
                     Color(0xFF0284C7),
                     Color(0xFF0284C7).copy(alpha = 0.14f)
                 )
-                is AppUpdateStatus.ReadyToInstall -> Triple(
-                    if (status.needsUnknownSourcePermission) Icons.Default.Security else Icons.Default.InstallMobile,
-                    Color(0xFF059669),
-                    Color(0xFF10B981).copy(alpha = 0.14f)
-                )
+                is AppUpdateStatus.ReadyToInstall -> when {
+                    status.signatureMismatch -> Triple(
+                        Icons.Default.Security,
+                        Color(0xFFD97706),
+                        Color(0xFFF59E0B).copy(alpha = 0.14f)
+                    )
+                    status.needsUnknownSourcePermission -> Triple(
+                        Icons.Default.Security,
+                        Color(0xFF059669),
+                        Color(0xFF10B981).copy(alpha = 0.14f)
+                    )
+                    else -> Triple(
+                        Icons.Default.InstallMobile,
+                        Color(0xFF059669),
+                        Color(0xFF10B981).copy(alpha = 0.14f)
+                    )
+                }
                 is AppUpdateStatus.Error -> Triple(
                     Icons.Default.ErrorOutline,
                     MaterialTheme.colorScheme.error,
@@ -122,10 +138,16 @@ fun AppUpdateDialog(
                 is AppUpdateStatus.UpToDate -> lang.pick("አዲስ አፕዴት የለም", "You're Up to Date")
                 is AppUpdateStatus.UpdateAvailable -> lang.pick("አዲስ አፕዴት ተገኝቷል!", "New Update Available!")
                 is AppUpdateStatus.Downloading -> lang.pick("አፑን በማውረድ ላይ...", "Downloading Update...")
-                is AppUpdateStatus.ReadyToInstall -> if (status.needsUnknownSourcePermission) {
-                    lang.pick("የመጫኛ ፍቃድ ያስፈልጋል", "Install Permission Needed")
-                } else {
-                    lang.pick("ለመጫን ዝግጁ ነው!", "Ready to Install!")
+                is AppUpdateStatus.ReadyToInstall -> when {
+                    status.signatureMismatch -> lang.pick(
+                        "የቆየው አፕ አንዴ መጥፋት አለበት",
+                        "One-Time Uninstall Needed"
+                    )
+                    status.needsUnknownSourcePermission -> lang.pick(
+                        "የመጫኛ ፍቃድ ያስፈልጋል",
+                        "Install Permission Needed"
+                    )
+                    else -> lang.pick("ለመጫን ዝግጁ ነው!", "Ready to Install!")
                 }
                 is AppUpdateStatus.Error -> lang.pick("አፕዴት አልተሳካም", "Update Failed")
                 is AppUpdateStatus.Idle -> lang.pick("የአፕ ሁኔታ", "App Update")
@@ -305,7 +327,48 @@ fun AppUpdateDialog(
                     }
 
                     is AppUpdateStatus.ReadyToInstall -> {
-                        if (status.needsUnknownSourcePermission) {
+                        if (status.signatureMismatch) {
+                            Text(
+                                text = lang.pick(
+                                    "በስልክዎ ላይ ያለው የቆየው የሙከራ አፕ ከአዲሱ (v${status.release.versionName}) ጋር የፊርማ ቁልፉ ስለሚለይ በቀጥታ መደረብ አልቻለም።",
+                                    "Your current test build uses a different signing key from v${status.release.versionName}, so Android won't overwrite it directly."
+                                ),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFFF59E0B).copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = lang.pick(
+                                        "1. መጀመሪያ 'አዲሱን በBrowser አውርድ' የሚለውን ይንኩ።\n2. ከዚያ 'አሮጌውን አጥፋ' ነክተው Uninstall ይበሉና የወረደውን አንዴ ይጫኑ።\nከዚያ በኋላ ሁሉም አፕዴቶች በቀጥታ ይጫናሉ!",
+                                        "1. Tap 'Download in Browser' first.\n2. Tap 'App Info / Uninstall' to remove the old build once, then install the downloaded APK.\nAll future updates will install in-place!"
+                                    ),
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenReleaseInBrowser(status.release.apkUrl) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("update_browser_download_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.OpenInBrowser,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(lang.pick("1. አዲሱን በBrowser አውርድ", "1. Download in Browser"))
+                            }
+                        } else if (status.needsUnknownSourcePermission) {
                             Text(
                                 text = lang.pick(
                                     "አፑ 100% ወርዷል! ለመጫን በቅድሚያ 'Allow from this source' የሚለውን አንድ ጊዜ ያብሩ፣ ከዚያ ሲመለሱ በራሱ ይጫናል።",
@@ -323,15 +386,6 @@ fun AppUpdateDialog(
                                 ),
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = lang.pick(
-                                    "ማሳሰቢያ፡ 'package conflicts' ካለ የቀድሞውን አፕ አንዴ Uninstall አድርገው ከGitHub Releases ይጫኑ።",
-                                    "Note: If Android shows 'package conflicts', uninstall the old test build once and install from GitHub Releases."
-                                ),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -376,7 +430,21 @@ fun AppUpdateDialog(
                     }
                 }
                 is AppUpdateStatus.ReadyToInstall -> {
-                    if (status.needsUnknownSourcePermission) {
+                    if (status.signatureMismatch) {
+                        Button(
+                            onClick = onOpenAppDetailsSettings,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                            modifier = Modifier.testTag("update_uninstall_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteForever,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(lang.pick("2. አሮጌውን አጥፋ", "2. App Info / Uninstall"))
+                        }
+                    } else if (status.needsUnknownSourcePermission) {
                         Button(
                             onClick = onOpenPermissionSettings,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),

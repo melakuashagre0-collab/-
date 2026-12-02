@@ -281,6 +281,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     val adminStudentSearchQuery = MutableStateFlow("")
 
     init {
+        // Restore any 100%-downloaded APK waiting for install after Settings permission toggle (even if OS killed process)
+        restorePendingUpdateOnStartup()
+
         // Fast, non-blocking startup: let initial UI render & touch settle on 2-4GB phones before network sync
         viewModelScope.launch(Dispatchers.IO) {
             kotlinx.coroutines.delay(1400L)
@@ -309,7 +312,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
                 // Silent non-blocking check for newer GitHub APK release
                 try {
-                    checkForAppUpdateInternal(silent = true)
+                    if (_appUpdateState.value.status !is AppUpdateStatus.ReadyToInstall) {
+                        checkForAppUpdateInternal(silent = true)
+                    }
                 } catch (_: Exception) {}
             }
 
@@ -1791,7 +1796,30 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // ================= IN-APP GITHUB APK UPDATER =================
+    private fun restorePendingUpdateOnStartup() {
+        val appContext = getApplication<Application>()
+        val pending = AppUpdater.loadPendingDownloadedRelease(appContext) ?: return
+        val canInstall = AppUpdater.canInstallPackages(appContext)
+        val mismatch = AppUpdater.hasSignatureMismatch(appContext, pending.release)
+
+        _appUpdateState.value = AppUpdateUiState(
+            status = AppUpdateStatus.ReadyToInstall(
+                release = pending.release,
+                apkFilePath = pending.apkFile.absolutePath,
+                needsUnknownSourcePermission = !canInstall,
+                signatureMismatch = mismatch
+            ),
+            showDialog = pending.awaitingPermissionReturn,
+            badgeRelease = pending.release
+        )
+
+        if (pending.awaitingPermissionReturn) {
+            _currentScreen.value = Screen.Home
+        }
+    }
+
     fun checkForAppUpdate(silent: Boolean = false) {
+        val appContext = getApplication<Application>()
         val currentStatus = _appUpdateState.value.status
         if (currentStatus is AppUpdateStatus.Downloading) {
             if (!silent) {
@@ -1799,13 +1827,41 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
-        if (currentStatus is AppUpdateStatus.ReadyToInstall && File(currentStatus.apkFilePath).exists()) {
-            if (!silent) {
-                val canInstall = AppUpdater.canInstallPackages(getApplication())
-                _appUpdateState.value = _appUpdateState.value.copy(
-                    status = currentStatus.copy(needsUnknownSourcePermission = !canInstall),
-                    showDialog = true
-                )
+        val cachedPending = AppUpdater.loadPendingDownloadedRelease(appContext)
+        if (cachedPending != null) {
+            val canInstall = AppUpdater.canInstallPackages(appContext)
+            val mismatch = AppUpdater.hasSignatureMismatch(appContext, cachedPending.release)
+            _appUpdateState.value = _appUpdateState.value.copy(
+                status = AppUpdateStatus.ReadyToInstall(
+                    release = cachedPending.release,
+                    apkFilePath = cachedPending.apkFile.absolutePath,
+                    needsUnknownSourcePermission = !canInstall,
+                    signatureMismatch = mismatch
+                ),
+                showDialog = !silent || cachedPending.awaitingPermissionReturn,
+                badgeRelease = cachedPending.release
+            )
+            // If returning from Settings permission, keep ReadyToInstall focused without network check
+            if (cachedPending.awaitingPermissionReturn || !isOnline.value) {
+                return
+            }
+            // Otherwise also silently check if an even newer release was published beyond cachedPending
+            appUpdateJob?.cancel()
+            appUpdateJob = viewModelScope.launch {
+                val outcome = AppUpdater.checkForUpdate(appContext)
+                if (outcome is UpdateCheckOutcome.Available &&
+                    outcome.release.versionCode > cachedPending.release.versionCode
+                ) {
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        status = AppUpdateStatus.UpdateAvailable(
+                            release = outcome.release,
+                            currentVersionName = outcome.currentVersionName,
+                            currentVersionCode = outcome.currentVersionCode
+                        ),
+                        showDialog = !silent || _appUpdateState.value.showDialog,
+                        badgeRelease = outcome.release
+                    )
+                }
             }
             return
         }
@@ -1890,6 +1946,27 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        // If already downloaded & valid, immediately proceed to install without re-downloading 1-100%
+        AppUpdater.findCachedApkForRelease(context, release)?.let { cachedFile ->
+            val canInstall = AppUpdater.canInstallPackages(context)
+            val mismatch = AppUpdater.hasSignatureMismatch(context, release)
+            AppUpdater.saveDownloadedRelease(context, release, cachedFile, awaitingPermission = false)
+            _appUpdateState.value = _appUpdateState.value.copy(
+                status = AppUpdateStatus.ReadyToInstall(
+                    release = release,
+                    apkFilePath = cachedFile.absolutePath,
+                    needsUnknownSourcePermission = !canInstall,
+                    signatureMismatch = mismatch
+                ),
+                showDialog = true,
+                badgeRelease = release
+            )
+            if (canInstall && !mismatch) {
+                AppUpdater.launchApkInstaller(context, cachedFile)
+            }
+            return
+        }
+
         if (!SupabaseSyncService.isNetworkAvailable(context)) {
             _appUpdateState.value = current.copy(
                 status = AppUpdateStatus.Error(
@@ -1928,16 +2005,24 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
             result.onSuccess { apkFile ->
                 val canInstall = AppUpdater.canInstallPackages(context)
+                val mismatch = AppUpdater.hasSignatureMismatch(context, release)
+                AppUpdater.saveDownloadedRelease(
+                    context = context,
+                    release = release,
+                    apkFile = apkFile,
+                    awaitingPermission = false
+                )
                 _appUpdateState.value = _appUpdateState.value.copy(
                     status = AppUpdateStatus.ReadyToInstall(
                         release = release,
                         apkFilePath = apkFile.absolutePath,
-                        needsUnknownSourcePermission = !canInstall
+                        needsUnknownSourcePermission = !canInstall,
+                        signatureMismatch = mismatch
                     ),
                     showDialog = true,
                     badgeRelease = release
                 )
-                if (canInstall) {
+                if (canInstall && !mismatch) {
                     AppUpdater.launchApkInstaller(context, apkFile)
                 }
             }.onFailure { err ->
@@ -1958,6 +2043,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         if (status !is AppUpdateStatus.ReadyToInstall) return
         val apkFile = File(status.apkFilePath)
         if (!AppUpdater.isValidApkFile(apkFile)) {
+            AppUpdater.clearPendingUpdate(context)
             _appUpdateState.value = _appUpdateState.value.copy(
                 status = AppUpdateStatus.Error(
                     messageAm = "የወረደው ፋይል አልተገኘም። እባክዎ እንደገና ያውርዱ።",
@@ -1969,12 +2055,19 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         if (!AppUpdater.canInstallPackages(context)) {
+            AppUpdater.saveDownloadedRelease(
+                context = context,
+                release = status.release,
+                apkFile = apkFile,
+                awaitingPermission = true
+            )
             _appUpdateState.value = _appUpdateState.value.copy(
                 status = status.copy(needsUnknownSourcePermission = true),
                 showDialog = true
             )
             AppUpdater.openUnknownSourcesSettings(context)
         } else {
+            AppUpdater.setAwaitingInstallPermission(context, false)
             _appUpdateState.value = _appUpdateState.value.copy(
                 status = status.copy(needsUnknownSourcePermission = false),
                 showDialog = true
@@ -1988,15 +2081,44 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     fun onResumeCheckPendingInstall(context: Context) {
         val current = _appUpdateState.value
         val status = current.status
-        if (status is AppUpdateStatus.ReadyToInstall && status.needsUnknownSourcePermission) {
-            if (AppUpdater.canInstallPackages(context)) {
-                val apkFile = File(status.apkFilePath)
-                if (AppUpdater.isValidApkFile(apkFile)) {
-                    _appUpdateState.value = current.copy(
-                        status = status.copy(needsUnknownSourcePermission = false),
-                        showDialog = true
-                    )
+
+        if (status is AppUpdateStatus.ReadyToInstall) {
+            val apkFile = File(status.apkFilePath)
+            if (!AppUpdater.isValidApkFile(apkFile)) {
+                AppUpdater.clearPendingUpdate(context)
+                return
+            }
+            val pending = AppUpdater.loadPendingDownloadedRelease(context)
+            val wasAwaitingPermission = status.needsUnknownSourcePermission || (pending?.awaitingPermissionReturn == true)
+            val canInstallNow = AppUpdater.canInstallPackages(context)
+
+            if (wasAwaitingPermission && canInstallNow) {
+                AppUpdater.setAwaitingInstallPermission(context, false)
+                _appUpdateState.value = current.copy(
+                    status = status.copy(needsUnknownSourcePermission = false),
+                    showDialog = true
+                )
+                if (!status.signatureMismatch) {
                     AppUpdater.launchApkInstaller(context, apkFile)
+                }
+            }
+        } else {
+            val pending = AppUpdater.loadPendingDownloadedRelease(context)
+            if (pending != null && pending.awaitingPermissionReturn && AppUpdater.canInstallPackages(context)) {
+                val mismatch = AppUpdater.hasSignatureMismatch(context, pending.release)
+                AppUpdater.setAwaitingInstallPermission(context, false)
+                _appUpdateState.value = current.copy(
+                    status = AppUpdateStatus.ReadyToInstall(
+                        release = pending.release,
+                        apkFilePath = pending.apkFile.absolutePath,
+                        needsUnknownSourcePermission = false,
+                        signatureMismatch = mismatch
+                    ),
+                    showDialog = true,
+                    badgeRelease = pending.release
+                )
+                if (!mismatch) {
+                    AppUpdater.launchApkInstaller(context, pending.apkFile)
                 }
             }
         }
@@ -2005,6 +2127,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     fun dismissAppUpdateDialog() {
         val current = _appUpdateState.value
         if (current.status is AppUpdateStatus.Downloading) return
+        AppUpdater.setAwaitingInstallPermission(getApplication(), false)
         val (code, name) = AppUpdater.getCurrentVersionInfo(getApplication())
         _appUpdateState.value = current.copy(
             status = if (current.status is AppUpdateStatus.ReadyToInstall) {

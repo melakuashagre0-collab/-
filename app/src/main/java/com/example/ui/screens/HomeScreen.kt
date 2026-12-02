@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -121,6 +122,8 @@ fun HomeScreen(
     onStartAppUpdateDownload: () -> Unit = {},
     onInstallAppUpdate: () -> Unit = {},
     onOpenInstallPermissionSettings: () -> Unit = {},
+    onOpenAppDetailsSettings: () -> Unit = {},
+    onOpenReleaseInBrowser: (String) -> Unit = {},
     onDismissAppUpdateDialog: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onBack: () -> Unit = {}
@@ -171,7 +174,9 @@ fun HomeScreen(
         onStartDownload = onStartAppUpdateDownload,
         onOpenPermissionSettings = onOpenInstallPermissionSettings,
         onInstallNow = onInstallAppUpdate,
-        onDismiss = onDismissAppUpdateDialog
+        onDismiss = onDismissAppUpdateDialog,
+        onOpenAppDetailsSettings = onOpenAppDetailsSettings,
+        onOpenReleaseInBrowser = onOpenReleaseInBrowser
     )
 
     val recentAnnouncements = remember(announcements) { announcements.take(3) }
@@ -1232,7 +1237,7 @@ fun AdminPortalWideCard(
 }
 
 // ==========================================
-// 3D Elevated Full-Width In-App Update Card (GitHub Releases 1%-100%)
+// Compact Slim In-App Update Card (GitHub Releases 1%-100%)
 // ==========================================
 @Composable
 fun AppUpdateWideCard(
@@ -1258,129 +1263,93 @@ fun AppUpdateWideCard(
     val currentVer = remember(ctx) { AppUpdater.getCurrentVersionInfo(ctx).second }
     val tagText = when (status) {
         is AppUpdateStatus.Downloading -> "${status.progressPercent}%"
-        is AppUpdateStatus.ReadyToInstall -> appLanguage.pick("ለመጫን ዝግጁ", "Install")
+        is AppUpdateStatus.ReadyToInstall -> appLanguage.pick("100% ጫን", "Install")
         else -> if (hasAvailable) {
-            appLanguage.pick("አዲስ Update!", "New v${updateState.badgeRelease?.versionName}")
+            appLanguage.pick("አዲስ v${updateState.badgeRelease?.versionName}", "New v${updateState.badgeRelease?.versionName}")
         } else {
             "v$currentVer"
         }
     }
 
-    val subtitleText = when (status) {
-        is AppUpdateStatus.Downloading -> appLanguage.pick(
-            "በማውረድ ላይ (${status.progressPercent}%) • እባክዎ ይጠብቁ",
-            "Downloading (${status.progressPercent}%) • Please wait"
-        )
-        is AppUpdateStatus.ReadyToInstall -> appLanguage.pick(
-            "100% ወርዷል — ለመጫን እዚህ ይንኩ",
-            "100% downloaded — tap to install"
-        )
-        else -> if (hasAvailable) {
-            appLanguage.pick(
-                "አዲስ ስሪት (v${updateState.badgeRelease?.versionName}) ተለቋል — ለማዘመን ይንኩ",
-                "New release v${updateState.badgeRelease?.versionName} ready — tap to update"
-            )
-        } else {
-            appLanguage.pick(
-                "አዲስ የአፕ ስሪት መኖሩን በቀጥታ ከGitHub ያረጋግጡ",
-                "Check & download app updates directly from home"
-            )
-        }
-    }
-
     Card(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .testTag("menu_app_update"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardSurface),
         border = androidx.compose.foundation.BorderStroke(if (hasAvailable) 1.5.dp else 1.dp, cardBorder)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 9.dp)
+                .defaultMinSize(minHeight = 48.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .background(accentColor, RoundedCornerShape(8.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .background(accentColor, RoundedCornerShape(10.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdate,
-                        contentDescription = appLanguage.pick("አፑን አፕዴት አድርግ", "Update App"),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.SystemUpdate,
+                    contentDescription = appLanguage.pick("አፑን አፕዴት አድርግ", "Update App"),
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = appLanguage.pick("አፑን አፕዴት አድርግ", "Update App"),
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = accentColor.copy(alpha = 0.14f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                accentColor.copy(alpha = 0.35f)
-                            )
-                        ) {
-                            Text(
-                                text = tagText,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accentColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = subtitleText,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = appLanguage.pick("አፑን አፕዴት አድርግ", "Update App"),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(6.dp),
                     color = accentColor.copy(alpha = 0.14f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
-                    modifier = Modifier.size(28.dp)
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        accentColor.copy(alpha = 0.35f)
+                    )
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
+                    Text(
+                        text = tagText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = accentColor.copy(alpha = 0.14f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
+                modifier = Modifier.size(24.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(13.dp)
+                    )
                 }
             }
         }

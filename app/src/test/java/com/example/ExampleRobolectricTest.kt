@@ -811,13 +811,14 @@ class ExampleRobolectricTest {
   fun `verify AppUpdater parses GitHub metadata compares versions validates APK and renders 1-100 dialog`() {
     val app = ApplicationProvider.getApplicationContext<Application>()
 
-    // 1. Direct app-update.json parsing
+    // 1. Direct app-update.json parsing (including certSha256)
     val metaJson = """
       {
         "versionCode": 108,
         "versionName": "1.0.8",
         "apkUrl": "https://github.com/melakuashagre0-collab/-/releases/download/latest-apk/Wag-Seyum-School.apk",
         "apkSizeBytes": 18874368,
+        "certSha256": "AA:BB:CC:DD:EE:FF",
         "publishedAt": "2026-12-01T15:00:00Z",
         "releaseNotes": "Wag Seyum School v1.0.8 update"
       }
@@ -826,6 +827,7 @@ class ExampleRobolectricTest {
     assertEquals(108, parsedMeta.versionCode)
     assertEquals("1.0.8", parsedMeta.versionName)
     assertEquals(18874368L, parsedMeta.apkSizeBytes)
+    assertEquals("AA:BB:CC:DD:EE:FF", parsedMeta.certSha256)
     assertTrue(com.example.util.AppUpdater.isNewerVersion(parsedMeta.versionCode, 2))
     assertEquals(false, com.example.util.AppUpdater.isNewerVersion(108, 108))
 
@@ -901,6 +903,90 @@ class ExampleRobolectricTest {
     composeRule.onNodeWithTag("app_update_dialog").assertExists()
     composeRule.onNodeWithTag("update_progress_percent").assertTextEquals("47%")
     composeRule.onNodeWithTag("update_progress_bar").assertExists()
+  }
+
+  @Test
+  fun `verify pending APK persistence survives process restart and signature mismatch dialog renders recovery buttons`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    com.example.util.AppUpdater.clearPendingUpdate(app)
+
+    val updatesDir = java.io.File(app.cacheDir, "updates").apply { mkdirs() }
+    val apkFile = java.io.File(updatesDir, "Wag-Seyum-School.apk")
+    java.io.RandomAccessFile(apkFile, "rw").use { raf ->
+      raf.setLength(1_150_000L)
+      raf.seek(0L)
+      raf.write(byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+    }
+
+    val remoteRelease = com.example.util.RemoteAppRelease(
+      versionCode = 112,
+      versionName = "1.0.12",
+      apkUrl = "https://github.com/melakuashagre0-collab/-/releases/download/latest-apk/Wag-Seyum-School.apk",
+      apkSizeBytes = apkFile.length(),
+      certSha256 = "11:22:33:44:55:66"
+    )
+
+    try {
+      // Save pending downloaded APK with awaitingPermission = true (simulating Settings toggle killing app)
+      com.example.util.AppUpdater.saveDownloadedRelease(
+        context = app,
+        release = remoteRelease,
+        apkFile = apkFile,
+        awaitingPermission = true
+      )
+
+      val loaded = com.example.util.AppUpdater.loadPendingDownloadedRelease(app)!!
+      assertEquals(112, loaded.release.versionCode)
+      assertEquals("1.0.12", loaded.release.versionName)
+      assertEquals("11:22:33:44:55:66", loaded.release.certSha256)
+      assertTrue(loaded.awaitingPermissionReturn)
+      assertEquals(apkFile.absolutePath, com.example.util.AppUpdater.findCachedApkForRelease(app, remoteRelease)?.absolutePath)
+
+      // Recreated ViewModel should restore straight to Screen.Home + ReadyToInstall with dialog open
+      val restartedVm = com.example.ui.SchoolViewModel(app)
+      assertEquals(com.example.ui.Screen.Home, restartedVm.currentScreen.value)
+      assertTrue(restartedVm.appUpdateState.value.showDialog)
+      val restoredStatus = restartedVm.appUpdateState.value.status as com.example.util.AppUpdateStatus.ReadyToInstall
+      assertEquals(112, restoredStatus.release.versionCode)
+      assertEquals(apkFile.absolutePath, restoredStatus.apkFilePath)
+
+      // Toggling awaitingPermission off works without deleting cached APK
+      com.example.util.AppUpdater.setAwaitingInstallPermission(app, false)
+      assertEquals(false, com.example.util.AppUpdater.loadPendingDownloadedRelease(app)?.awaitingPermissionReturn)
+
+      // Verify AppUpdateDialog shows Browser Download + Uninstall recovery buttons when signatureMismatch == true
+      var browserClickedUrl = ""
+      var uninstallClicked = false
+      val mismatchState = com.example.util.AppUpdateUiState(
+        status = com.example.util.AppUpdateStatus.ReadyToInstall(
+          release = remoteRelease,
+          apkFilePath = apkFile.absolutePath,
+          needsUnknownSourcePermission = false,
+          signatureMismatch = true
+        ),
+        showDialog = true,
+        badgeRelease = remoteRelease
+      )
+      composeRule.setContent {
+        com.example.ui.components.AppUpdateDialog(
+          updateState = mismatchState,
+          onRetryCheck = {},
+          onStartDownload = {},
+          onOpenPermissionSettings = {},
+          onInstallNow = {},
+          onDismiss = {},
+          onOpenAppDetailsSettings = { uninstallClicked = true },
+          onOpenReleaseInBrowser = { url -> browserClickedUrl = url }
+        )
+      }
+      composeRule.waitForIdle()
+      composeRule.onNodeWithTag("update_browser_download_btn").performClick()
+      assertEquals(remoteRelease.apkUrl, browserClickedUrl)
+      composeRule.onNodeWithTag("update_uninstall_btn").performClick()
+      assertTrue(uninstallClicked)
+    } finally {
+      com.example.util.AppUpdater.clearPendingUpdate(app)
+    }
   }
 }
 

@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -193,6 +194,28 @@ fun MainAppContent(
         }
     }
 
+    // Resume observer at top-level so returning from Settings ("Allow from this source") works from any state/device
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTriggerCount by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onResumeCheckPendingInstall(context)
+                resumeTriggerCount += 1
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+    LaunchedEffect(resumeTriggerCount) {
+        if (resumeTriggerCount > 0) {
+            kotlinx.coroutines.delay(220L)
+            viewModel.onResumeCheckPendingInstall(context)
+        }
+    }
+
     val topBarTitle = when (currentScreen) {
         is Screen.Welcome -> "Wag Seyum Admasu Wosen"
         is Screen.Home -> "Wag Seyum Admasu Wosen"
@@ -273,19 +296,6 @@ fun MainAppContent(
                     val voiceDownloadMap by viewModel.voiceDownloadProgressMap.collectAsStateWithLifecycle()
                     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
 
-                    val lifecycleOwner = LocalLifecycleOwner.current
-                    DisposableEffect(lifecycleOwner, context) {
-                        val observer = LifecycleEventObserver { _, event ->
-                            if (event == Lifecycle.Event.ON_RESUME) {
-                                viewModel.onResumeCheckPendingInstall(context)
-                            }
-                        }
-                        lifecycleOwner.lifecycle.addObserver(observer)
-                        onDispose {
-                            lifecycleOwner.lifecycle.removeObserver(observer)
-                        }
-                    }
-
                     HomeScreen(
                         announcements = announcements,
                         photoDownloadProgressMap = photoDownloadMap,
@@ -316,6 +326,12 @@ fun MainAppContent(
                         onInstallAppUpdate = { viewModel.installDownloadedUpdate(context) },
                         onOpenInstallPermissionSettings = {
                             com.example.util.AppUpdater.openUnknownSourcesSettings(context)
+                        },
+                        onOpenAppDetailsSettings = {
+                            com.example.util.AppUpdater.openAppDetailsSettings(context)
+                        },
+                        onOpenReleaseInBrowser = { url ->
+                            com.example.util.AppUpdater.openReleaseInBrowser(context, url)
                         },
                         onDismissAppUpdateDialog = { viewModel.dismissAppUpdateDialog() },
                         onRefresh = { viewModel.syncData(context, forceSyncStudents = true) },
