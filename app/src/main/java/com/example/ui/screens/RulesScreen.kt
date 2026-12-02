@@ -126,7 +126,7 @@ fun RulesScreen(
                         text = if (selectedTab == 0) {
                             lang.pick("የዋግ ስዩም አድማሱ ት/ቤት ህጎች", "Wag Seyum School Rules")
                         } else {
-                            lang.pick("ኢፌዴሪ ት/ሚኒስቴር ህግ መመሪያ", "FDRE MoE Law Directive")
+                            lang.pick("ኢፌዴሪ ት/ሚኒስቴር ስነ-ምግባር መመሪያ", "FDRE MoE Conduct Directive")
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
@@ -248,7 +248,7 @@ fun RulesScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = lang.pick("ኢፌዴሪ ት/ሚኒስቴር ህግ መመሪያ", "FDRE MoE Directive"),
+                            text = lang.pick("ኢፌዴሪ ት/ሚኒስቴር ስነ-ምግባር መመሪያ", "FDRE MoE Conduct Directive"),
                             fontSize = 11.5.sp,
                             lineHeight = 14.sp,
                             fontWeight = if (isTab1) FontWeight.Bold else FontWeight.Medium,
