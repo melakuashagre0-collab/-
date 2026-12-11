@@ -12,6 +12,8 @@ import com.example.data.model.AnnouncementEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.StudentNoteEntity
+import com.example.data.model.StudentResultEntity
+import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.data.model.UsefulLinkEntity
 import com.example.util.PdfHelper
@@ -30,9 +32,11 @@ import java.util.UUID
         AdminUserEntity::class,
         TextbookEntity::class,
         UsefulLinkEntity::class,
-        StudentNoteEntity::class
+        StudentNoteEntity::class,
+        StudentResultEntity::class,
+        TeacherSectionCodeEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class SchoolDatabase : RoomDatabase() {
@@ -76,6 +80,41 @@ abstract class SchoolDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12: Migration = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `student_results` (
+                        `id` TEXT NOT NULL,
+                        `studentCode` TEXT NOT NULL,
+                        `studentName` TEXT NOT NULL,
+                        `grade` TEXT NOT NULL,
+                        `section` TEXT NOT NULL,
+                        `totalScore` TEXT NOT NULL,
+                        `averageScore` TEXT NOT NULL,
+                        `rank` TEXT NOT NULL,
+                        `passed` INTEGER NOT NULL,
+                        `isPublished` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `teacher_section_codes` (
+                        `id` TEXT NOT NULL,
+                        `grade` TEXT NOT NULL,
+                        `section` TEXT NOT NULL,
+                        `accessCode` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SchoolDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -84,7 +123,7 @@ abstract class SchoolDatabase : RoomDatabase() {
                     "wag_sium_school.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11)
+                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                     .fallbackToDestructiveMigration()
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
@@ -118,6 +157,9 @@ abstract class SchoolDatabase : RoomDatabase() {
 
         // Fast-path on subsequent cold starts: a single COUNT query (~1ms)
         if (seedVersion == 12 && dao.getStudentCountDirect() >= 1761) {
+            if (dao.countTeacherSectionCodes() == 0) {
+                dao.insertTeacherSectionCodes(TeacherAuthHelper.getAllDefaultTeacherCodes())
+            }
             hasPopulatedOnce = true
             return@withLock
         }
@@ -259,6 +301,11 @@ abstract class SchoolDatabase : RoomDatabase() {
                 )
             )
             dao.insertUsefulLinks(initialLinks)
+            }
+
+            // 7. Ensure per-section homeroom teacher secret codes exist
+            if (dao.countTeacherSectionCodes() == 0) {
+                dao.insertTeacherSectionCodes(TeacherAuthHelper.getAllDefaultTeacherCodes())
             }
         }
         prefs.edit().putInt("seed_version", 12).apply()

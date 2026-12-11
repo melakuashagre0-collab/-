@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
@@ -115,6 +116,7 @@ fun HomeScreen(
     onNavigateToBooksForGrade: (String) -> Unit = {},
     onNavigateToUsefulLinks: () -> Unit = {},
     onNavigateToNotes: () -> Unit = {},
+    onNavigateToResults: () -> Unit = {},
     onNavigateToAdmin: () -> Unit,
     onTestNotification: () -> Unit,
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
@@ -501,14 +503,21 @@ fun HomeScreen(
                     )
                 }
 
+                StudentResultsWideCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    appLanguage = appLanguage,
+                    isDark = isDark,
+                    onClick = onNavigateToResults
+                )
+
                 AdminPortalWideCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = Color(0xFF7C3AED), // Royal Violet
-                    tagText = "Admin Only",
+                    tagText = appLanguage.pick("መምህራን እና አስተዳደር", "Teachers & Admin"),
                     title = "Admin Portal",
                     subtitle = appLanguage.pick(
-                        "የአስተዳደር መቆጣጠሪያ",
-                        "School administration dashboard"
+                        "ለመምህራን (ስም ጠሪ) እና ለትምህርት ቤት አስተዳደር",
+                        "Homeroom teachers & School administration"
                     ),
                     testTag = "menu_admin",
                     isDark = isDark,
@@ -879,6 +888,7 @@ fun AnnouncementItemCard(
     onVoicePlayOrDownload: () -> Unit = {},
     onVoiceSeekFraction: (Float) -> Unit = {}
 ) {
+    val lang = LocalAppLanguage.current
     val cardSurface = if (isDark) Color(0xFF1E293B) else Color(0xFFFFFFFF)
     val cardBorder = if (isDark) Color(0xFF334155) else Color(0xFFE2E8F0)
 
@@ -916,9 +926,9 @@ fun AnnouncementItemCard(
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                     ) {
                         val audience = when {
-                            announcement.targetGrade == "all" -> "ለሁሉም"
-                            announcement.targetSection == "all" -> "Grade ${announcement.targetGrade}"
-                            else -> "Gr ${announcement.targetGrade}-${announcement.targetSection}"
+                            announcement.targetGrade == "all" -> lang.pick("ለሁሉም", "All")
+                            announcement.targetSection == "all" -> lang.pick("ለ${announcement.targetGrade}ኛ ክፍል", "Grade ${announcement.targetGrade}")
+                            else -> "${announcement.targetGrade}-${announcement.targetSection}"
                         }
                         Text(
                             text = audience,
@@ -1112,6 +1122,105 @@ fun BookSquareCardWithGrades(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// ==========================================
+// 3D Elevated Full-Width Student Results Card (Code-Only Lookup)
+// ==========================================
+@Composable
+fun StudentResultsWideCard(
+    modifier: Modifier = Modifier,
+    appLanguage: AppLanguage = LocalAppLanguage.current,
+    isDark: Boolean = false,
+    onClick: () -> Unit
+) {
+    val accentColor = Color(0xFF0284C7)
+    val cardSurface = if (isDark) Color(0xFF1E293B) else Color(0xFFFFFFFF)
+    val cardBorder = if (isDark) accentColor.copy(alpha = 0.50f) else accentColor.copy(alpha = 0.35f)
+
+    Card(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .testTag("menu_student_results"),
+        shape = RoundedCornerShape(14.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        colors = CardDefaults.cardColors(containerColor = cardSurface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .background(accentColor, RoundedCornerShape(10.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Assessment,
+                    contentDescription = appLanguage.pick("የተማሪ ውጤት", "Student Results"),
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = appLanguage.pick("📊 የተማሪ ውጤት እይ", "📊 Student Results"),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = accentColor.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        accentColor.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Text(
+                        text = appLanguage.pick("በኮድ ብቻ", "Code Lookup"),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = accentColor.copy(alpha = 0.14f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
+                modifier = Modifier.size(26.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }

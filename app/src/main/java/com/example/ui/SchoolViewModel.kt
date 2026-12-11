@@ -5,11 +5,14 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SchoolDatabase
+import com.example.data.local.TeacherAuthHelper
 import com.example.data.model.AdminUserEntity
 import com.example.data.model.AnnouncementEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.StudentNoteEntity
+import com.example.data.model.StudentResultEntity
+import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.data.model.UsefulLinkEntity
 import com.example.data.remote.SupabaseSyncService
@@ -54,8 +57,12 @@ sealed class Screen {
     data object Rules : Screen()
     data object UsefulLinks : Screen()
     data object Notes : Screen()
+    data object StudentResults : Screen()
+    data object PortalChooser : Screen()
     data object AdminLogin : Screen()
     data object AdminDashboard : Screen()
+    data object TeacherSelectClass : Screen()
+    data class TeacherResultsDashboard(val grade: String, val section: String) : Screen()
     data object BooksGrades : Screen()
     data class BooksList(val grade: String) : Screen()
     data class PdfReader(
@@ -65,6 +72,13 @@ sealed class Screen {
         val returnGrade: String,
         val returnToRules: Boolean = false
     ) : Screen()
+}
+
+sealed interface StudentResultLookupState {
+    data object Idle : StudentResultLookupState
+    data object Loading : StudentResultLookupState
+    data class Found(val result: StudentResultEntity) : StudentResultLookupState
+    data class NotFound(val searchedCode: String, val offlineHint: Boolean = false) : StudentResultLookupState
 }
 
 @Immutable
@@ -126,6 +140,18 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isAdminLoggedIn = MutableStateFlow(false)
     val isAdminLoggedIn: StateFlow<Boolean> = _isAdminLoggedIn.asStateFlow()
+
+    private val _loggedInTeacherClass = MutableStateFlow<String?>(null) // e.g. "9_A"
+    val loggedInTeacherClass: StateFlow<String?> = _loggedInTeacherClass.asStateFlow()
+
+    private val _isTeacherAuthBusy = MutableStateFlow(false)
+    val isTeacherAuthBusy: StateFlow<Boolean> = _isTeacherAuthBusy.asStateFlow()
+
+    private val _isResultsCloudBusy = MutableStateFlow(false)
+    val isResultsCloudBusy: StateFlow<Boolean> = _isResultsCloudBusy.asStateFlow()
+
+    private val _studentResultLookupState = MutableStateFlow<StudentResultLookupState>(StudentResultLookupState.Idle)
+    val studentResultLookupState: StateFlow<StudentResultLookupState> = _studentResultLookupState.asStateFlow()
 
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
@@ -275,6 +301,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     val allNotes: StateFlow<List<StudentNoteEntity>> = dao.getAllNotesFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allTeacherSectionCodes: StateFlow<List<TeacherSectionCodeEntity>> = dao.getAllTeacherSectionCodesFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun resultsForSectionFlow(grade: String, section: String): Flow<List<StudentResultEntity>> =
+        dao.getResultsForSectionFlow(grade.trim(), section.trim().uppercase())
 
     // Search queries
     val studentSearchQuery = MutableStateFlow("")
@@ -501,10 +533,23 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun navigateTo(screen: Screen) {
-        if (screen is Screen.AdminDashboard && !_isAdminLoggedIn.value) {
-            _currentScreen.value = Screen.AdminLogin
-        } else {
-            _currentScreen.value = screen
+        when (screen) {
+            is Screen.AdminDashboard -> {
+                _currentScreen.value = if (_isAdminLoggedIn.value) {
+                    Screen.AdminDashboard
+                } else {
+                    Screen.PortalChooser
+                }
+            }
+            is Screen.TeacherResultsDashboard -> {
+                val requiredKey = TeacherAuthHelper.sectionKey(screen.grade, screen.section)
+                _currentScreen.value = if (_loggedInTeacherClass.value == requiredKey) {
+                    Screen.TeacherResultsDashboard(screen.grade.trim(), screen.section.trim().uppercase())
+                } else {
+                    Screen.TeacherSelectClass
+                }
+            }
+            else -> _currentScreen.value = screen
         }
     }
 
@@ -527,11 +572,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 _currentScreen.value = Screen.Sections(current.grade)
                 true
             }
-            is Screen.Announcements, is Screen.Rules, is Screen.UsefulLinks, is Screen.Notes, is Screen.AdminLogin -> {
+            is Screen.Announcements, is Screen.Rules, is Screen.UsefulLinks, is Screen.Notes, is Screen.StudentResults, is Screen.PortalChooser -> {
                 _currentScreen.value = Screen.Home
                 true
             }
-            is Screen.AdminDashboard -> {
+            is Screen.AdminLogin, is Screen.TeacherSelectClass -> {
+                _currentScreen.value = Screen.PortalChooser
+                true
+            }
+            is Screen.AdminDashboard, is Screen.TeacherResultsDashboard -> {
                 _currentScreen.value = Screen.Home
                 true
             }
@@ -610,6 +659,379 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             )
             dao.updateAdmin(defaultAdmin)
             emitToast("የመጀመሪያው መለያ ተመልሷል!")
+        }
+    }
+
+    // ================= HOMEROOM TEACHER AUTH & CLASS RESULTS =================
+
+    private fun setLocalResultDraftFlag(grade: String, section: String, isDraft: Boolean) {
+        val secKey = TeacherAuthHelper.sectionKey(grade, section)
+        val draftPrefs = getApplication<Application>().getSharedPreferences("wag_result_draft_prefs", Context.MODE_PRIVATE)
+        draftPrefs.edit().putBoolean("local_draft_$secKey", isDraft).apply()
+    }
+
+    fun loginTeacher(
+        grade: String,
+        section: String,
+        enteredCode: String,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val cleanCode = enteredCode.trim()
+        if (cleanGrade.isEmpty() || cleanSection.isEmpty() || cleanCode.isEmpty()) {
+            emitToast("እባክዎ ክፍል (Grade)፣ ሴክሽን (Section) እና የመምህሩን ኮድ ያስገቡ።")
+            onResult(false)
+            return
+        }
+        if (_isTeacherAuthBusy.value) return
+        _isTeacherAuthBusy.value = true
+
+        viewModelScope.launch {
+            try {
+                val secKey = TeacherAuthHelper.sectionKey(cleanGrade, cleanSection)
+                var storedEntity = withContext(Dispatchers.IO) {
+                    dao.getTeacherSectionCodeById(secKey)
+                }
+                var expectedCode = storedEntity?.accessCode ?: TeacherAuthHelper.defaultAccessCode(cleanGrade, cleanSection)
+
+                var matched = cleanCode == expectedCode.trim()
+                if (!matched && isOnline.value) {
+                    val remoteCodes = SupabaseSyncService.fetchRemoteTeacherCodes()
+                    if (remoteCodes.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            dao.insertTeacherSectionCodes(remoteCodes)
+                        }
+                        storedEntity = remoteCodes.find { it.id == secKey } ?: storedEntity
+                        expectedCode = storedEntity?.accessCode ?: expectedCode
+                        matched = cleanCode == expectedCode.trim()
+                    }
+                }
+
+                if (matched) {
+                    _loggedInTeacherClass.value = secKey
+                    _currentScreen.value = Screen.TeacherResultsDashboard(cleanGrade, cleanSection)
+                    emitToast("✅ በተሳካ ሁኔታ ወደ Grade $cleanGrade - Section $cleanSection ገብተዋል!")
+
+                    // Silently pull any existing cloud results for this section if online
+                    if (isOnline.value) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            try {
+                                val remoteSections = SupabaseSyncService.fetchRemoteClassResults()
+                                val remoteSec = remoteSections.find {
+                                    TeacherAuthHelper.sectionKey(it.grade, it.section) == secKey
+                                }
+                                if (remoteSec != null) {
+                                    val draftPrefs = getApplication<Application>()
+                                        .getSharedPreferences("wag_result_draft_prefs", Context.MODE_PRIVATE)
+                                    val hasDraft = draftPrefs.getBoolean("local_draft_$secKey", false)
+                                    val localRows = dao.getResultsForSectionDirect(cleanGrade, cleanSection)
+                                    val localLatest = localRows.maxOfOrNull { it.updatedAt } ?: 0L
+                                    if (!hasDraft || remoteSec.updatedAt > localLatest) {
+                                        dao.deleteResultsForSection(cleanGrade, cleanSection)
+                                        if (remoteSec.rows.isNotEmpty()) {
+                                            dao.insertStudentResults(remoteSec.rows)
+                                        }
+                                        setLocalResultDraftFlag(cleanGrade, cleanSection, false)
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    onResult(true)
+                } else {
+                    emitToast("❌ የገባው የመምህር ኮድ ለGrade $cleanGrade - $cleanSection ትክክል አይደለም።")
+                    onResult(false)
+                }
+            } finally {
+                _isTeacherAuthBusy.value = false
+            }
+        }
+    }
+
+    fun logoutTeacher() {
+        _loggedInTeacherClass.value = null
+        _currentScreen.value = Screen.Home
+        emitToast("ከመምህር መለያ ወጥተዋል።")
+    }
+
+    fun changeTeacherSectionCode(grade: String, section: String, newCode: String, onDone: () -> Unit = {}) {
+        val cleanCode = newCode.trim()
+        if (cleanCode.length < 4) {
+            emitToast("እባክዎ ቢያንስ 4 ቁምፊ ያለው አዲስ ኮድ ያስገቡ።")
+            return
+        }
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val secKey = TeacherAuthHelper.sectionKey(cleanGrade, cleanSection)
+
+        viewModelScope.launch {
+            val entity = TeacherSectionCodeEntity(
+                id = secKey,
+                grade = cleanGrade,
+                section = cleanSection,
+                accessCode = cleanCode,
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.insertTeacherSectionCode(entity)
+            val synced = SupabaseSyncService.pushTeacherSectionCode(entity)
+            emitToast(
+                if (synced) "🔑 የGrade $cleanGrade - $cleanSection የመምህር ኮድ ተቀይሮ ወደ ሰርቨር ተልኳል!"
+                else "🔑 የGrade $cleanGrade - $cleanSection ኮድ በስልክ ተቀይሯል (ኢንተርኔት ሲኖር ይመሳሰላል)።"
+            )
+            onDone()
+        }
+    }
+
+    fun adminUpdateTeacherSectionCode(grade: String, section: String, newCode: String) {
+        changeTeacherSectionCode(grade, section, newCode)
+    }
+
+    fun adminResetTeacherSectionCodeToDefault(grade: String, section: String) {
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val defaultCode = TeacherAuthHelper.defaultAccessCode(cleanGrade, cleanSection)
+        changeTeacherSectionCode(cleanGrade, cleanSection, defaultCode)
+    }
+
+    suspend fun generateNextUniqueStudentCode(grade: String, section: String): String {
+        val existing = withContext(Dispatchers.IO) {
+            dao.getAllStudentResultCodesDirect().toSet()
+        }
+        return TeacherAuthHelper.generateNextStudentCode(grade, section, existing)
+    }
+
+    fun addOrUpdateSectionResult(
+        existingId: String?,
+        grade: String,
+        section: String,
+        studentName: String,
+        studentCode: String,
+        totalScore: String,
+        averageScore: String,
+        rank: String,
+        passed: Boolean,
+        onSaved: () -> Unit = {}
+    ) {
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val cleanName = studentName.trim()
+        val cleanCode = TeacherAuthHelper.normalizeCode(studentCode)
+        val cleanTotal = totalScore.trim()
+        val cleanAvg = averageScore.trim()
+        val cleanRank = rank.trim()
+
+        if (cleanName.isEmpty() || cleanCode.isEmpty() || cleanTotal.isEmpty() || cleanAvg.isEmpty() || cleanRank.isEmpty()) {
+            emitToast("እባክዎ ስም፣ ድምር፣ አማካኝ፣ ደረጃ እና የተማሪ ኮድ በሙሉ ይሙሉ።")
+            return
+        }
+
+        viewModelScope.launch {
+            val duplicate = withContext(Dispatchers.IO) {
+                dao.getAnyResultByCode(cleanCode)
+            }
+            if (duplicate != null && duplicate.id != existingId) {
+                emitToast("⚠️ ይህ የተማሪ ኮድ ($cleanCode) ለ'${duplicate.studentName}' (Grade ${duplicate.grade}-${duplicate.section}) ቀድሞ ተሰጥቷል። ሌላ ኮድ ይጠቀሙ!")
+                return@launch
+            }
+
+            val currentSectionRows = withContext(Dispatchers.IO) {
+                dao.getResultsForSectionDirect(cleanGrade, cleanSection)
+            }
+            val sectionCurrentlyPublished = currentSectionRows.any { it.isPublished }
+            val recordId = existingId ?: "${cleanGrade}_${cleanSection}_${UUID.randomUUID().toString().take(8)}"
+
+            val entity = StudentResultEntity(
+                id = recordId,
+                studentCode = cleanCode,
+                studentName = cleanName,
+                grade = cleanGrade,
+                section = cleanSection,
+                totalScore = cleanTotal,
+                averageScore = cleanAvg,
+                rank = cleanRank,
+                passed = passed,
+                isPublished = sectionCurrentlyPublished,
+                updatedAt = System.currentTimeMillis()
+            )
+
+            withContext(Dispatchers.IO) {
+                dao.insertStudentResult(entity)
+            }
+            if (!sectionCurrentlyPublished) {
+                setLocalResultDraftFlag(cleanGrade, cleanSection, true)
+            }
+            emitToast("✅ $cleanName (ኮድ: $cleanCode) ተመዝግቧል! ሲጨርሱ 'ፖስት / አዘምን (Publish)' ይጫኑ።")
+            onSaved()
+        }
+    }
+
+    fun deleteSingleSectionResultRow(result: StudentResultEntity) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.deleteStudentResultById(result.id)
+            }
+            emitToast("🗑️ '${result.studentName}' ከዝርዝሩ ተወግዷል።")
+        }
+    }
+
+    fun publishSectionResults(grade: String, section: String) {
+        if (_isResultsCloudBusy.value) return
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+
+        viewModelScope.launch {
+            _isResultsCloudBusy.value = true
+            try {
+                val now = System.currentTimeMillis()
+                val existingRows = withContext(Dispatchers.IO) {
+                    dao.getResultsForSectionDirect(cleanGrade, cleanSection)
+                }
+                if (existingRows.isEmpty()) {
+                    emitToast("መጀመሪያ ቢያንስ አንድ ተማሪ (+ Add) ብለው ያስገቡ።")
+                    return@launch
+                }
+                val publishedRows = existingRows.map { it.copy(isPublished = true, updatedAt = now) }
+                withContext(Dispatchers.IO) {
+                    dao.insertStudentResults(publishedRows)
+                }
+                setLocalResultDraftFlag(cleanGrade, cleanSection, false)
+
+                val pushed = SupabaseSyncService.pushSectionResults(
+                    grade = cleanGrade,
+                    section = cleanSection,
+                    results = publishedRows,
+                    isPublished = true
+                )
+                if (pushed) {
+                    emitToast("🚀 የGrade $cleanGrade - $cleanSection (${publishedRows.size} ተማሪዎች) ውጤት ተለቋል! ተማሪዎች በኮዳቸው ማየት ይችላሉ።")
+                } else {
+                    emitToast("⚠️ ውጤቱ በስልክ ተቀምጧል፤ ወደ ሰርቨር መላክ ግን አልተሳካም (ኢንተርኔት ያረጋግጡ)።")
+                }
+            } finally {
+                _isResultsCloudBusy.value = false
+            }
+        }
+    }
+
+    fun unpublishSectionResults(grade: String, section: String) {
+        if (_isResultsCloudBusy.value) return
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+
+        viewModelScope.launch {
+            _isResultsCloudBusy.value = true
+            try {
+                val now = System.currentTimeMillis()
+                val existingRows = withContext(Dispatchers.IO) {
+                    dao.getResultsForSectionDirect(cleanGrade, cleanSection)
+                }
+                if (existingRows.isEmpty()) {
+                    emitToast("ምንም የተመዘገበ ውጤት የለም።")
+                    return@launch
+                }
+                val draftRows = existingRows.map { it.copy(isPublished = false, updatedAt = now) }
+                withContext(Dispatchers.IO) {
+                    dao.insertStudentResults(draftRows)
+                }
+
+                val pushed = SupabaseSyncService.pushSectionResults(
+                    grade = cleanGrade,
+                    section = cleanSection,
+                    results = draftRows,
+                    isPublished = false
+                )
+                if (pushed) {
+                    setLocalResultDraftFlag(cleanGrade, cleanSection, false)
+                    emitToast("⏸️ የGrade $cleanGrade - $cleanSection ውጤት ተደብቋል (Unpublished)። ጽሑፉ አልጠፋም።")
+                } else {
+                    setLocalResultDraftFlag(cleanGrade, cleanSection, true)
+                    emitToast("⏸️ በስልክ ተደብቋል፤ ከሰርቨር ጋር ለማመሳሰል ኢንተርኔት ያስፈልጋል።")
+                }
+            } finally {
+                _isResultsCloudBusy.value = false
+            }
+        }
+    }
+
+    fun deleteAllSectionResultsFromServer(grade: String, section: String) {
+        if (_isResultsCloudBusy.value) return
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+
+        viewModelScope.launch {
+            _isResultsCloudBusy.value = true
+            try {
+                val remoteDeleted = SupabaseSyncService.deleteRemoteSectionResults(cleanGrade, cleanSection)
+                withContext(Dispatchers.IO) {
+                    dao.deleteResultsForSection(cleanGrade, cleanSection)
+                }
+                setLocalResultDraftFlag(cleanGrade, cleanSection, false)
+                if (remoteDeleted) {
+                    emitToast("🗑️ የGrade $cleanGrade - $cleanSection ውጤት ከሰርቨር እና ከዳታቤዝ ሙሉ በሙሉ ጠፍቷል (Storage Cleared)!")
+                } else {
+                    emitToast("🗑️ ከስልክ ጠፍቷል፤ ከሰርቨር ሙሉ በሙሉ ለማጥፋት ኢንተርኔት ሲኖር እንደገና Delete ይጫኑ።")
+                }
+            } finally {
+                _isResultsCloudBusy.value = false
+            }
+        }
+    }
+
+    // ================= STUDENT CODE-ONLY RESULT LOOKUP =================
+
+    fun clearStudentResultLookup() {
+        _studentResultLookupState.value = StudentResultLookupState.Idle
+    }
+
+    fun lookupStudentResultByCode(rawCode: String) {
+        val code = TeacherAuthHelper.normalizeCode(rawCode)
+        if (code.isEmpty()) {
+            emitToast("እባክዎ የተሰጥዎትን የተማሪ ኮድ ያስገቡ።")
+            return
+        }
+
+        viewModelScope.launch {
+            _studentResultLookupState.value = StudentResultLookupState.Loading
+
+            val online = isOnline.value
+            if (online) {
+                val remoteLookup = SupabaseSyncService.lookupRemotePublishedResultByCode(code)
+                if (remoteLookup.reachedServer) {
+                    if (remoteLookup.result != null) {
+                        withContext(Dispatchers.IO) {
+                            dao.insertStudentResult(remoteLookup.result)
+                        }
+                        _studentResultLookupState.value = StudentResultLookupState.Found(remoteLookup.result)
+                    } else {
+                        // Server says this code has no active published result right now
+                        withContext(Dispatchers.IO) {
+                            val localAny = dao.getAnyResultByCode(code)
+                            if (localAny != null && localAny.isPublished) {
+                                dao.deleteStudentResultById(localAny.id)
+                            }
+                        }
+                        _studentResultLookupState.value = StudentResultLookupState.NotFound(
+                            searchedCode = code,
+                            offlineHint = false
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            // Offline fallback: check cached published results in Room
+            val cached = withContext(Dispatchers.IO) {
+                dao.getPublishedResultByCode(code)
+            }
+            if (cached != null) {
+                _studentResultLookupState.value = StudentResultLookupState.Found(cached)
+            } else {
+                _studentResultLookupState.value = StudentResultLookupState.NotFound(
+                    searchedCode = code,
+                    offlineHint = !online
+                )
+            }
         }
     }
 

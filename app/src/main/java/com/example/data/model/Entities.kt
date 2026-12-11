@@ -160,4 +160,30 @@ data class StudentNoteEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Immutable
+@Entity(tableName = "student_results")
+data class StudentResultEntity(
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
+    val studentCode: String,
+    val studentName: String,
+    val grade: String,
+    val section: String,
+    val totalScore: String,
+    val averageScore: String,
+    val rank: String,
+    val passed: Boolean,
+    val isPublished: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
 
+@Immutable
+@Entity(tableName = "teacher_section_codes")
+data class TeacherSectionCodeEntity(
+    @PrimaryKey
+    val id: String, // e.g. "9_A"
+    val grade: String,
+    val section: String,
+    val accessCode: String,
+    val updatedAt: Long = System.currentTimeMillis()
+)

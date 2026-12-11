@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -94,6 +96,14 @@ fun AnnouncementsScreen(
     val context = LocalContext.current
     val lang = LocalAppLanguage.current
     var previewLocalPhotoPath by remember { mutableStateOf<String?>(null) }
+    var selectedGradeFilter by remember { mutableStateOf("all") }
+    val filteredAnnouncements = remember(announcements, selectedGradeFilter) {
+        if (selectedGradeFilter == "all") {
+            announcements
+        } else {
+            announcements.filter { it.targetGrade == "all" || it.targetGrade == selectedGradeFilter }
+        }
+    }
 
     val voicePlayer = remember { VoicePlayerManager() }
     var playingVoiceId by remember { mutableStateOf<String?>(null) }
@@ -203,14 +213,57 @@ fun AnnouncementsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Student Grade Filter Strip (All, Grade 9, 10, 11, 12)
+        val filterOptions = remember(lang) {
+            listOf(
+                "all" to lang.pick("🌐 ሁሉም", "🌐 All"),
+                "9" to lang.pick("9ኛ ክፍል", "Grade 9"),
+                "10" to lang.pick("10ኛ ክፍል", "Grade 10"),
+                "11" to lang.pick("11ኛ ክፍል", "Grade 11"),
+                "12" to lang.pick("12ኛ ክፍል", "Grade 12")
+            )
+        }
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(filterOptions, key = { it.first }) { (gradeKey, label) ->
+                val selected = selectedGradeFilter == gradeKey
+                Surface(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { selectedGradeFilter = gradeKey }
+                        .testTag("announcements_filter_$gradeKey"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (selected) SchoolPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, if (selected) SchoolPrimary else SchoolCardBorder)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
 
         PullToRefreshBox(
             isRefreshing = isSyncing,
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize()
         ) {
-            if (announcements.isEmpty()) {
+            if (filteredAnnouncements.isEmpty()) {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     item {
                         Card(
@@ -236,7 +289,11 @@ fun AnnouncementsScreen(
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = lang.pick("ምንም ማስታወቂያ የለም።", "No announcements yet."),
+                                        text = if (selectedGradeFilter == "all") {
+                                            lang.pick("ምንም ማስታወቂያ የለም።", "No announcements yet.")
+                                        } else {
+                                            lang.pick("ለ${selectedGradeFilter}ኛ ክፍል የተለቀቀ ማስታወቂያ የለም።", "No announcements for Grade $selectedGradeFilter.")
+                                        },
                                         color = SchoolMuted,
                                         fontSize = 14.sp
                                     )
@@ -257,7 +314,7 @@ fun AnnouncementsScreen(
                         .testTag("announcements_list")
                 ) {
                 items(
-                    items = announcements,
+                    items = filteredAnnouncements,
                     key = { it.id },
                     contentType = { "announcement_card" }
                 ) { item ->
@@ -297,8 +354,8 @@ fun AnnouncementsScreen(
                                 ) {
                                     val targetText = when {
                                         item.targetGrade == "all" -> lang.pick("🎯 ለሁሉም ተማሪዎች", "🎯 All Students")
-                                        item.targetSection == "all" -> "🎯 Grade ${item.targetGrade}"
-                                        else -> "🎯 Gr ${item.targetGrade} · Sec ${item.targetSection}"
+                                        item.targetSection == "all" -> lang.pick("🎯 ለ${item.targetGrade}ኛ ክፍል", "🎯 Grade ${item.targetGrade}")
+                                        else -> "🎯 ${item.targetGrade}-${item.targetSection}"
                                     }
                                     Text(
                                         text = targetText,

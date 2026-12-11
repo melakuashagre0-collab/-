@@ -11,11 +11,20 @@ import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentNoteEntity
 import com.example.notification.NotificationHelper
 import com.example.util.UiPerformanceUtils
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -988,6 +997,429 @@ class ExampleRobolectricTest {
       com.example.util.AppUpdater.clearPendingUpdate(app)
     }
   }
+
+  @Test
+  fun `verify teacher code generation is unique per grade-section and MIGRATION_11_12 preserves data`() {
+    val allDefaults = com.example.data.local.TeacherAuthHelper.getAllDefaultTeacherCodes()
+    // Grades: 9(A-I=9) + 10(A-G=7) + 11(A-I=9) + 12(A-F=6) = 31 sections
+    assertEquals(31, allDefaults.size)
+    // Every section must have a strictly distinct default secret code
+    assertEquals(31, allDefaults.map { it.accessCode }.toSet().size)
+    assertEquals(listOf("A", "B", "C", "D", "E", "F", "G"), com.example.data.local.TeacherAuthHelper.sectionsForGrade("10"))
+    assertEquals(listOf("A", "B", "C", "D", "E", "F"), com.example.data.local.TeacherAuthHelper.sectionsForGrade("12"))
+
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val dbName = "mig_11_12_test.db"
+    app.deleteDatabase(dbName)
+    val sqliteDb = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(app.getDatabasePath(dbName), null)
+    try {
+      sqliteDb.execSQL(
+        "CREATE TABLE IF NOT EXISTS school_rules (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)"
+      )
+      sqliteDb.execSQL(
+        "INSERT INTO school_rules (id, title, text, createdAt, updatedAt) VALUES ('r-keep', 'ህግ 1', 'በሰዓቱ ይግቡ', 1000, 1000)"
+      )
+      val supportDb = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+        androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(app)
+          .name(dbName)
+          .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(12) {
+            override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {}
+            override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+          })
+          .build()
+      ).writableDatabase
+
+      SchoolDatabase.MIGRATION_11_12.migrate(supportDb)
+
+      // Existing v11 rule must still be intact
+      supportDb.query("SELECT id, title FROM school_rules WHERE id = 'r-keep'").use { c ->
+        assertTrue(c.moveToFirst())
+        assertEquals("ህግ 1", c.getString(1))
+      }
+      // New tables student_results and teacher_section_codes must be created and usable
+      supportDb.execSQL(
+        "INSERT INTO teacher_section_codes (id, grade, section, accessCode, updatedAt) VALUES ('9_A', '9', 'A', 'WT9A000', 2000)"
+      )
+      supportDb.execSQL(
+        "INSERT INTO student_results (id, studentCode, studentName, grade, section, totalScore, averageScore, rank, passed, isPublished, updatedAt) VALUES ('res1', '9A-01', 'አበበ', '9', 'A', '650', '81.25', '3', 1, 1, 2000)"
+      )
+      supportDb.query("SELECT studentName, passed FROM student_results WHERE studentCode = '9A-01'").use { c ->
+        assertTrue(c.moveToFirst())
+        assertEquals("አበበ", c.getString(0))
+        assertEquals(1, c.getInt(1))
+      }
+      supportDb.close()
+    } finally {
+      sqliteDb.close()
+      app.deleteDatabase(dbName)
+    }
+  }
+
+  private fun waitUntilCondition(timeoutMs: Long = 3000L, predicate: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (!predicate() && System.currentTimeMillis() < deadline) {
+      Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      Thread.sleep(20L)
+    }
+    Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+  }
+
+  @Test
+  fun `verify 60-student teacher publish, student code-only lookup, unpublish, and permanent server delete`() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val activeNet = cm.activeNetwork ?: org.robolectric.shadows.ShadowNetwork.newInstance(102).also {
+      Shadows.shadowOf(cm).setDefaultNetworkActive(true)
+    }
+    val netCaps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+    Shadows.shadowOf(netCaps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    Shadows.shadowOf(cm).setNetworkCapabilities(activeNet, netCaps)
+
+    val server = MockSupabasePostgrestServer()
+    server.start()
+    com.example.data.remote.SupabaseSyncService.baseUrlOverride = server.baseUrl
+
+    val db = SchoolDatabase.getInstance(app)
+    val dao = db.schoolDao()
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    try {
+      db.populateInitialData(app)
+      dao.deleteAllStudentResults()
+
+      val vm1 = com.example.ui.SchoolViewModel(app).also { vmStore.put("vm1", it) }
+      val default9A = com.example.data.local.TeacherAuthHelper.defaultAccessCode("9", "A")
+      val default9B = com.example.data.local.TeacherAuthHelper.defaultAccessCode("9", "B")
+      assertTrue(default9A != default9B)
+
+      // 1. Cross-class isolation: 9A's code must NOT unlock 9B
+      var login9BResult: Boolean? = null
+      vm1.loginTeacher("9", "B", default9A) { ok -> login9BResult = ok }
+      waitUntilCondition { login9BResult != null }
+      assertEquals(false, login9BResult)
+
+      // Valid login into 9A
+      var login9AResult: Boolean? = null
+      vm1.loginTeacher("9", "A", default9A) { ok -> login9AResult = ok }
+      waitUntilCondition { login9AResult != null }
+      assertEquals(true, login9AResult)
+      assertEquals("9_A", vm1.loggedInTeacherClass.value)
+
+      // Teacher changes class secret code -> pushes to Supabase
+      var codeChangedDone = false
+      vm1.changeTeacherSectionCode("9", "A", "SEC9A99") { codeChangedDone = true }
+      waitUntilCondition { codeChangedDone }
+      assertTrue(server.hasAnnouncementId("teacher_code_9_A"))
+      val remoteCodes = com.example.data.remote.SupabaseSyncService.fetchRemoteTeacherCodes()
+      assertEquals("SEC9A99", remoteCodes.first { it.id == "9_A" }.accessCode)
+
+      // School Admin resets 9A back to default
+      vm1.adminResetTeacherSectionCodeToDefault("9", "A")
+      waitUntilCondition {
+        kotlinx.coroutines.runBlocking { dao.getTeacherSectionCodeById("9_A")?.accessCode == default9A }
+      }
+      assertEquals(default9A, dao.getTeacherSectionCodeById("9_A")?.accessCode)
+
+      // 2. Enter 60 students for Grade 9 Section A (total, average, rank, passed/failed, unique studentCode)
+      val now = System.currentTimeMillis()
+      val batch60 = (1..60).map { idx ->
+        val code = String.format(java.util.Locale.US, "9A-%02d", idx)
+        com.example.data.model.StudentResultEntity(
+          id = "r_9A_$idx",
+          studentCode = code,
+          studentName = "ተማሪ $idx",
+          grade = "9",
+          section = "A",
+          totalScore = "${720 - idx * 4}",
+          averageScore = String.format(java.util.Locale.US, "%.1f", (720 - idx * 4) / 8.0),
+          rank = "$idx",
+          passed = idx <= 52,
+          isPublished = false,
+          updatedAt = now
+        )
+      }
+      dao.insertStudentResults(batch60)
+      assertEquals(60, dao.getResultsForSectionDirect("9", "A").size)
+
+      // Duplicate studentCode across another class (e.g. 9B attempting to use 9A-01) must be rejected
+      var duplicateAllowed = false
+      vm1.addOrUpdateSectionResult(
+        existingId = null,
+        grade = "9",
+        section = "B",
+        studentName = "ሌላ ተማሪ",
+        studentCode = "9A-01",
+        totalScore = "600",
+        averageScore = "75.0",
+        rank = "5",
+        passed = true,
+        onSaved = { duplicateAllowed = true }
+      )
+      Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      Thread.sleep(100L)
+      Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      assertEquals(false, duplicateAllowed)
+
+      // 3. Publish 9A results -> pushes compact payload to Supabase and keeps announcements feed clean
+      vm1.publishSectionResults("9", "A")
+      waitUntilCondition { server.hasAnnouncementId("res_9_A") && !vm1.isResultsCloudBusy.value }
+      assertTrue(server.hasAnnouncementId("res_9_A"))
+      assertEquals(0, com.example.data.remote.SupabaseSyncService.fetchRemoteAnnouncements().size)
+
+      // Stop vm1's background 1.4s auto-sync loop before simulating a separate student device's sync
+      vmStore.clear()
+
+      // Clear local Room cache on a simulated student device (already completed initial sync) and sync -> notification + Room cache + live code-only lookup
+      dao.deleteAllStudentResults()
+      app.getSharedPreferences("wag_sync_state", Context.MODE_PRIVATE)
+        .edit().putBoolean("has_completed_initial_sync", true).commit()
+      val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      nm.cancelAll()
+      val syncRes = com.example.data.remote.SupabaseSyncService.syncWithRemote(dao, app, syncStudents = false)
+      assertTrue("syncWithRemote failed: ${syncRes.message}", syncRes.success)
+      assertEquals(60, dao.getResultsForSectionDirect("9", "A").size)
+      val deliveredNotifs = Shadows.shadowOf(nm).allNotifications
+      assertTrue(
+        "Expected result-published notification, got ${deliveredNotifs.size}",
+        deliveredNotifs.isNotEmpty()
+      )
+
+      val vm2 = com.example.ui.SchoolViewModel(app).also { vmStore.put("vm2", it) }
+      vm2.lookupStudentResultByCode("9a-01")
+      waitUntilCondition { vm2.studentResultLookupState.value is com.example.ui.StudentResultLookupState.Found }
+      val foundState = vm2.studentResultLookupState.value as com.example.ui.StudentResultLookupState.Found
+      assertEquals("ተማሪ 1", foundState.result.studentName)
+      assertEquals("716", foundState.result.totalScore)
+      assertEquals("89.5", foundState.result.averageScore)
+      assertEquals("1", foundState.result.rank)
+      assertTrue(foundState.result.passed)
+
+      // 4. Unpublish 9A -> teacher still keeps all 60 typed rows, student code lookup hides it
+      vm2.unpublishSectionResults("9", "A")
+      waitUntilCondition {
+        !vm2.isResultsCloudBusy.value &&
+          kotlinx.coroutines.runBlocking { dao.getResultsForSectionDirect("9", "A").firstOrNull()?.isPublished == false }
+      }
+      assertEquals(60, dao.getResultsForSectionDirect("9", "A").size)
+      assertEquals(false, dao.getResultsForSectionDirect("9", "A").first().isPublished)
+
+      vm2.lookupStudentResultByCode("9A-01")
+      waitUntilCondition { vm2.studentResultLookupState.value is com.example.ui.StudentResultLookupState.NotFound }
+      assertTrue(vm2.studentResultLookupState.value is com.example.ui.StudentResultLookupState.NotFound)
+
+      // 5. Permanent Delete from Server -> 0 rows on Supabase + 0 rows in Room
+      vm2.deleteAllSectionResultsFromServer("9", "A")
+      waitUntilCondition { !vm2.isResultsCloudBusy.value && !server.hasAnnouncementId("res_9_A") }
+      assertEquals(false, server.hasAnnouncementId("res_9_A"))
+      assertEquals(0, dao.getResultsForSectionDirect("9", "A").size)
+    } finally {
+      vmStore.clear()
+      dao.deleteAllStudentResults()
+      com.example.data.remote.SupabaseSyncService.baseUrlOverride = null
+      server.stop()
+    }
+  }
+
+  @Test
+  fun `verify Compose UI for PortalChooser, TeacherClassAuth, TeacherResults, and StudentResults`() {
+    var choseTeacher = false
+    var choseAdmin = false
+    var submittedAuth = Triple("", "", "")
+    val step = androidx.compose.runtime.mutableIntStateOf(0)
+
+    val sampleRow = com.example.data.model.StudentResultEntity(
+      id = "ui-r1",
+      studentCode = "9A-05",
+      studentName = "ሄለን ተስፋዬ",
+      grade = "9",
+      section = "A",
+      totalScore = "680",
+      averageScore = "85.0",
+      rank = "2",
+      passed = true,
+      isPublished = true
+    )
+
+    composeRule.setContent {
+      when (step.intValue) {
+        0 -> com.example.ui.screens.AdminPortalChooserScreen(
+          onChooseSchoolAdmin = { choseAdmin = true },
+          onChooseHomeroomTeacher = { choseTeacher = true },
+          onBack = {}
+        )
+        1 -> com.example.ui.screens.TeacherClassAuthScreen(
+          onLoginTeacher = { g, s, c -> submittedAuth = Triple(g, s, c) },
+          onBack = {}
+        )
+        2 -> com.example.ui.screens.TeacherResultsScreen(
+          grade = "9",
+          section = "A",
+          classStudents = emptyList(),
+          sectionResults = listOf(sampleRow),
+          onGenerateNextCode = { "9A-06" },
+          onAddOrUpdateResult = { _, _, _, _, _, _, _, _ -> },
+          onDeleteSingleRow = {},
+          onPublishSection = {},
+          onUnpublishSection = {},
+          onDeleteAllFromServer = {},
+          onChangeTeacherCode = { _, _ -> },
+          onLogoutTeacher = {},
+          onBack = {}
+        )
+        else -> com.example.ui.screens.StudentResultsScreen(
+          lookupState = com.example.ui.StudentResultLookupState.Found(sampleRow),
+          onLookupByCode = {},
+          onBack = {}
+        )
+      }
+    }
+
+    // Step 0: AdminPortalChooserScreen
+    composeRule.onNodeWithTag("portal_choice_teacher").performScrollTo().assertExists().performClick()
+    composeRule.onNodeWithTag("portal_choice_school").performScrollTo().assertExists().performClick()
+    assertTrue(choseTeacher && choseAdmin)
+
+    // Step 1: TeacherClassAuthScreen
+    step.intValue = 1
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("teacher_grade_chip_10").performScrollTo().performClick()
+    composeRule.onNodeWithTag("teacher_section_chip_G").performScrollTo().performClick()
+    composeRule.onNodeWithTag("teacher_code_input").performScrollTo().performTextInput("WT10G12")
+    composeRule.onNodeWithTag("teacher_login_submit_btn").performScrollTo().performClick()
+    assertEquals(Triple("10", "G", "WT10G12"), submittedAuth)
+
+    // Step 2: TeacherResultsScreen (LazyColumn -> scrollToNode)
+    step.intValue = 2
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("teacher_results_screen").performScrollToNode(hasTestTag("teacher_result_add_btn"))
+    composeRule.onNodeWithTag("teacher_result_add_btn").assertExists()
+    composeRule.onNodeWithTag("teacher_results_screen").performScrollToNode(hasTestTag("teacher_publish_results_btn"))
+    composeRule.onNodeWithTag("teacher_publish_results_btn").assertExists()
+    composeRule.onNodeWithTag("teacher_results_screen").performScrollToNode(hasTestTag("teacher_unpublish_results_btn"))
+    composeRule.onNodeWithTag("teacher_unpublish_results_btn").assertExists()
+    composeRule.onNodeWithTag("teacher_results_screen").performScrollToNode(hasTestTag("teacher_delete_all_results_btn"))
+    composeRule.onNodeWithTag("teacher_delete_all_results_btn").assertExists()
+
+    // Step 3: StudentResultsScreen
+    step.intValue = 3
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("student_result_found_card").performScrollTo().assertExists()
+    composeRule.onNodeWithText("ሄለን ተስፋዬ").assertExists()
+    composeRule.onNodeWithText("680").assertExists()
+    composeRule.onNodeWithText("85.0").assertExists()
+    composeRule.onNodeWithText("#2").assertExists()
+  }
+
+  @Test
+  @Config(sdk = [33], qualifiers = "w411dp-h915dp")
+  fun `verify Admin announcement target grade selector and Student grade filtering`() {
+    var postedTitle = ""
+    var postedText = ""
+    var postedGrade = ""
+    val step = androidx.compose.runtime.mutableIntStateOf(0)
+    val dummyStudents = kotlinx.coroutines.flow.MutableStateFlow(emptyList<com.example.data.model.StudentEntity>())
+    val sampleAnnouncements = listOf(
+      com.example.data.model.AnnouncementEntity(
+        id = "ann_all",
+        title = "የሁሉም ማስታወቂያ",
+        text = "ለሁሉም ተማሪዎች",
+        targetGrade = "all",
+        targetSection = "all"
+      ),
+      com.example.data.model.AnnouncementEntity(
+        id = "ann_10",
+        title = "የ10ኛ ክፍል ፈተና",
+        text = "ለ10ኛ ክፍል ብቻ",
+        targetGrade = "10",
+        targetSection = "all"
+      ),
+      com.example.data.model.AnnouncementEntity(
+        id = "ann_12",
+        title = "የ12ኛ ክፍል መረጃ",
+        text = "ለ12ኛ ክፍል ብቻ",
+        targetGrade = "12",
+        targetSection = "all"
+      )
+    )
+
+    composeRule.setContent {
+      if (step.intValue == 0) {
+        com.example.ui.screens.AdminDashboardScreen(
+          studentsFlow = dummyStudents,
+          studentCount = 0,
+          announcements = sampleAnnouncements,
+          rules = emptyList(),
+          textbooks = emptyList(),
+          adminCredentials = null,
+          onAddStudent = { _, _, _, _ -> },
+          onUpdateStudent = { _, _, _, _ -> },
+          onDeleteStudent = {},
+          onAddAnnouncement = { t, m, g, _, _, _, _, _, _ ->
+            postedTitle = t
+            postedText = m
+            postedGrade = g
+          },
+          onUpdateAnnouncement = { _, _, _, _, _, _ -> },
+          onDeleteAnnouncement = {},
+          onAddRule = { _, _, _ -> },
+          onUpdateRule = { _, _, _, _ -> },
+          onDeleteRule = {},
+          onUploadTextbook = { _, _, _, _, _ -> },
+          onDeleteTextbook = { _, _ -> },
+          onChangeCredentials = { _, _ -> },
+          onRestoreDefaultCredentials = {},
+          onRefreshData = {},
+          onUploadAllToCloud = {},
+          onTestNotification = {},
+          onLogout = {},
+          onBack = {}
+        )
+      } else {
+        com.example.ui.screens.AnnouncementsScreen(
+          announcements = sampleAnnouncements,
+          onTestNotification = {},
+          onBack = {}
+        )
+      }
+    }
+
+    // 1. Admin opens Announcements and sees all 5 grade options (all, 9, 10, 11, 12)
+    composeRule.onNodeWithTag("admin_dashboard_screen").performScrollToNode(hasTestTag("admin_action_announcements"))
+    composeRule.onNodeWithTag("admin_action_announcements").performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("admin_ann_target_all").assertIsDisplayed()
+    composeRule.onNodeWithTag("admin_ann_target_9").assertIsDisplayed()
+    composeRule.onNodeWithTag("admin_ann_target_10").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("admin_ann_target_11").assertIsDisplayed()
+    composeRule.onNodeWithTag("admin_ann_target_12").assertIsDisplayed()
+    composeRule.onNodeWithTag("admin_ann_title_input").performTextReplacement("የ10ኛ ክፍል ስብሰባ")
+    composeRule.onNodeWithTag("admin_ann_message_input").performTextReplacement("ነገ ጠዋት 3:00 ሰዓት")
+    composeRule.onNodeWithTag("admin_dashboard_screen").performTouchInput { swipeUp() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("admin_publish_announcement_btn").assertIsDisplayed().assertIsEnabled().performClick()
+    composeRule.waitForIdle()
+
+    assertEquals("የ10ኛ ክፍል ስብሰባ", postedTitle)
+    assertEquals("ነገ ጠዋት 3:00 ሰዓት", postedText)
+    assertEquals("10", postedGrade)
+
+    // 2. Student AnnouncementsScreen grade filter (All, 9, 10, 11, 12)
+    step.intValue = 1
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("announcements_filter_all").assertExists()
+    composeRule.onNodeWithTag("announcements_filter_9").assertExists()
+    composeRule.onNodeWithTag("announcements_filter_10").assertExists()
+    composeRule.onNodeWithTag("announcements_filter_11").assertExists()
+    composeRule.onNodeWithTag("announcements_filter_12").assertExists()
+
+    // Select Grade 10 -> shows All + Grade 10, hides Grade 12
+    composeRule.onNodeWithTag("announcements_filter_10").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("announcement_card_ann_all").assertExists()
+    composeRule.onNodeWithTag("announcement_card_ann_10").assertExists()
+    composeRule.onNodeWithTag("announcement_card_ann_12").assertDoesNotExist()
+  }
 }
 
 private class MockSupabasePostgrestServer {
@@ -1000,6 +1432,9 @@ private class MockSupabasePostgrestServer {
 
   val baseUrl: String
     get() = "http://127.0.0.1:${serverSocket.localPort}"
+
+  fun hasAnnouncementId(id: String): Boolean =
+    announcements.any { it.optString("id") == id }
 
   fun start() {
     running = true

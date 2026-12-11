@@ -11,6 +11,8 @@ import com.example.data.model.GradeCount
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.SectionCount
 import com.example.data.model.StudentEntity
+import com.example.data.model.StudentResultEntity
+import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.data.model.UsefulLinkEntity
 import kotlinx.coroutines.flow.Flow
@@ -249,5 +251,64 @@ interface SchoolDao {
 
     @Query("DELETE FROM student_notes WHERE id = :id")
     suspend fun deleteNoteById(id: String)
+
+    // Student Results (Homeroom Teacher Publishing & Code-Only Lookup)
+    @Query("SELECT * FROM student_results WHERE TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) ORDER BY CAST(rank AS INTEGER) ASC, studentName ASC")
+    fun getResultsForSectionFlow(grade: String, section: String): Flow<List<StudentResultEntity>>
+
+    @Query("SELECT * FROM student_results WHERE TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) ORDER BY CAST(rank AS INTEGER) ASC, studentName ASC")
+    suspend fun getResultsForSectionDirect(grade: String, section: String): List<StudentResultEntity>
+
+    @Query("SELECT * FROM student_results")
+    suspend fun getAllResultsDirect(): List<StudentResultEntity>
+
+    @Query("SELECT studentCode FROM student_results")
+    suspend fun getAllStudentResultCodesDirect(): List<String>
+
+    @Query("SELECT * FROM student_results WHERE UPPER(TRIM(studentCode)) = UPPER(TRIM(:code)) AND isPublished = 1 LIMIT 1")
+    suspend fun getPublishedResultByCode(code: String): StudentResultEntity?
+
+    @Query("SELECT * FROM student_results WHERE UPPER(TRIM(studentCode)) = UPPER(TRIM(:code)) LIMIT 1")
+    suspend fun getAnyResultByCode(code: String): StudentResultEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStudentResult(result: StudentResultEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStudentResults(results: List<StudentResultEntity>)
+
+    @Query("DELETE FROM student_results WHERE id = :id")
+    suspend fun deleteStudentResultById(id: String)
+
+    @Query("DELETE FROM student_results WHERE TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section))")
+    suspend fun deleteResultsForSection(grade: String, section: String)
+
+    @Query("UPDATE student_results SET isPublished = :isPublished, updatedAt = :updatedAt WHERE TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section))")
+    suspend fun setSectionResultsPublished(grade: String, section: String, isPublished: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM student_results WHERE (TRIM(grade) || '_' || UPPER(TRIM(section))) NOT IN (:activeSectionKeys)")
+    suspend fun deleteResultsNotInSectionKeys(activeSectionKeys: List<String>)
+
+    @Query("DELETE FROM student_results")
+    suspend fun deleteAllStudentResults()
+
+    // Teacher Section Access Codes (Per Grade & Section)
+    @Query("SELECT * FROM teacher_section_codes ORDER BY CAST(grade AS INTEGER) ASC, section ASC")
+    fun getAllTeacherSectionCodesFlow(): Flow<List<TeacherSectionCodeEntity>>
+
+    @Query("SELECT * FROM teacher_section_codes ORDER BY CAST(grade AS INTEGER) ASC, section ASC")
+    suspend fun getAllTeacherSectionCodesDirect(): List<TeacherSectionCodeEntity>
+
+    @Query("SELECT * FROM teacher_section_codes WHERE id = :id LIMIT 1")
+    suspend fun getTeacherSectionCodeById(id: String): TeacherSectionCodeEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTeacherSectionCode(code: TeacherSectionCodeEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTeacherSectionCodes(codes: List<TeacherSectionCodeEntity>)
+
+    @Query("SELECT COUNT(*) FROM teacher_section_codes")
+    suspend fun countTeacherSectionCodes(): Int
 }
 

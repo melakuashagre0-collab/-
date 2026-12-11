@@ -15,9 +15,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,9 +65,12 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.AssignmentInd
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.DisposableEffect
@@ -134,10 +140,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.TeacherAuthHelper
 import com.example.data.model.AdminUserEntity
 import com.example.data.model.AnnouncementEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.notification.FcmHelper
 import com.example.ui.theme.SchoolCardBorder
@@ -157,6 +165,7 @@ enum class AdminSection {
     RULES,
     BOOKS,
     LINKS,
+    TEACHER_CODES,
     CREDENTIALS,
     SYNC
 }
@@ -195,6 +204,9 @@ fun AdminDashboardScreen(
     onClearAllBooks: () -> Unit = {},
     onChangeCredentials: (String, String) -> Unit,
     onRestoreDefaultCredentials: () -> Unit,
+    teacherSectionCodes: List<TeacherSectionCodeEntity> = emptyList(),
+    onAdminUpdateTeacherCode: (grade: String, section: String, newCode: String) -> Unit = { _, _, _ -> },
+    onAdminResetTeacherCode: (grade: String, section: String) -> Unit = { _, _ -> },
     onRefreshData: () -> Unit,
     onUploadAllToCloud: () -> Unit,
     onTestNotification: () -> Unit,
@@ -397,6 +409,12 @@ fun AdminDashboardScreen(
     var newUsername by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
     var newPasswordVisible by remember { mutableStateOf(false) }
+
+    // Homeroom Teacher Codes manager state
+    var selectedTeacherCodeGrade by remember { mutableStateOf("9") }
+    var revealAllTeacherCodes by remember { mutableStateOf(true) }
+    var editingTeacherCodeSection by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var editingTeacherCodeDraft by remember { mutableStateOf("") }
 
     val currentGradeBooks = remember(textbooks, selectedBookGrade) {
         textbooks.filter { it.grade == selectedBookGrade }
@@ -662,24 +680,36 @@ fun AdminDashboardScreen(
                         testTag = "admin_action_links"
                     )
 
-                    // 6. Change Password
+                    // 6. Homeroom Teacher Class Codes
+                    AdminActionCard(
+                        icon = Icons.Default.AssignmentInd,
+                        iconTint = Color(0xFF059669),
+                        bgColor = Color(0xFFD1FAE5),
+                        title = "6. የመምህራን (ስም ጠሪ) ኮዶች (Teacher Codes)",
+                        subtitle = "ለ9ኛ–12ኛ ክፍል (A–I) የየክፍሉ ስም ጠሪ መምህራን ኮድ ለማየት፣ ለመቀየር ወይም ወደ ነባሪ ለመመለስ",
+                        badge = "${teacherSectionCodes.size.coerceAtLeast(31)} ክፍሎች",
+                        onClick = { activeSection = AdminSection.TEACHER_CODES },
+                        testTag = "admin_action_teacher_codes"
+                    )
+
+                    // 7. Change Password
                     AdminActionCard(
                         icon = Icons.Default.Lock,
                         iconTint = Color(0xFF7C3AED),
                         bgColor = Color(0xFFF3E8FF),
-                        title = "6. የይለፍ ቃል መቀየሪያ (Change Password)",
+                        title = "7. የይለፍ ቃል መቀየሪያ (Change Password)",
                         subtitle = "የአስተዳዳሪውን የተጠቃሚ ስም እና ሚስጥር ቃል ለመቀየር",
                         badge = "Admin Security",
                         onClick = { activeSection = AdminSection.CREDENTIALS },
                         testTag = "admin_action_credentials"
                     )
 
-                    // 7. Cloud Sync & Backup
+                    // 8. Cloud Sync & Backup
                     AdminActionCard(
                         icon = Icons.Default.CloudSync,
                         iconTint = Color(0xFF4338CA),
                         bgColor = Color(0xFFE0E7FF),
-                        title = "7. ዳታ ማመሳከር እና ባክአፕ (Cloud Sync)",
+                        title = "8. ዳታ ማመሳከር እና ባክአፕ (Cloud Sync)",
                         subtitle = "መረጃዎችን ከክላውድ ጋር ለማመሳከር እና Notification ለመሞከር",
                         badge = "Supabase & FCM",
                         onClick = { activeSection = AdminSection.SYNC },
@@ -1371,11 +1401,81 @@ fun AdminDashboardScreen(
                             color = Color(0xFFD97706)
                         )
 
+                        // Target Audience Grade Selector (All, Grade 9, 10, 11, 12)
+                        @OptIn(ExperimentalLayoutApi::class)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "🎯 ማስታወቂያው ለማን ይላክ? (Target Class)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val targetOptions = remember {
+                                listOf(
+                                    "all" to "🌐 ለሁሉም",
+                                    "9" to "9ኛ ክፍል",
+                                    "10" to "10ኛ ክፍል",
+                                    "11" to "11ኛ ክፍል",
+                                    "12" to "12ኛ ክፍል"
+                                )
+                            }
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                targetOptions.forEach { (gradeKey, label) ->
+                                    val isSelected = annGrade == gradeKey
+                                    Surface(
+                                        onClick = {
+                                            annGrade = gradeKey
+                                            annSection = "all"
+                                        },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("admin_ann_target_$gradeKey"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSelected) Color(0xFFD97706) else MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(
+                                            1.5.dp,
+                                            if (isSelected) Color(0xFFB45309) else SchoolCardBorder
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = label,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         OutlinedTextField(
                             value = annTitle,
                             onValueChange = { annTitle = it },
                             label = { Text("የማስታወቂያው ርዕስ (Title)") },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_ann_title_input"),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
@@ -1384,7 +1484,9 @@ fun AdminDashboardScreen(
                             value = annText,
                             onValueChange = { annText = it },
                             label = { Text("የማስታወቂያው ዝርዝር መልዕክት (Message)") },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_ann_message_input"),
                             minLines = 3,
                             shape = RoundedCornerShape(10.dp)
                         )
@@ -1885,46 +1987,72 @@ fun AdminDashboardScreen(
                             }
                         }
 
-                        Button(
-                            onClick = {
-                                if (annTitle.isNotBlank() && (annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)) {
-                                    voicePlayer.release()
-                                    isVoicePreviewPlaying = false
-                                    if (editingAnnId != null) {
-                                        onUpdateAnnouncement(editingAnnId!!, annTitle, annText, annGrade, annSection, selectedAnnImageUri)
-                                        editingAnnId = null
-                                    } else {
-                                        onAddAnnouncement(
-                                            annTitle,
-                                            annText,
-                                            annGrade,
-                                            annSection,
-                                            annSendNotif,
-                                            selectedAnnImageUri,
-                                            recordedVoiceFilePath,
-                                            recordedVoiceDurationSec,
-                                            context
-                                        )
-                                    }
-                                    annTitle = ""
-                                    annText = ""
-                                    selectedAnnImageUri = null
-                                    selectedAnnImageName = null
-                                    recordedVoiceFilePath = null
-                                    recordedVoiceDurationSec = 0
-                                    hitMaxRecordingLimit = false
-                                    previewCurrentPosMs = 0
-                                    previewTotalDurMs = 0
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("admin_publish_announcement_btn"),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                            enabled = !announcementUploadProgress.isUploading && !isRecordingVoice && annTitle.isNotBlank() && (annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(if (editingAnnId == null) "📤 ተማሪዎች ልቀቅ (Post)" else "አስተካክለው አስቀምጥ", fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = {
+                                    if (annTitle.isNotBlank() && (annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)) {
+                                        voicePlayer.release()
+                                        isVoicePreviewPlaying = false
+                                        if (editingAnnId != null) {
+                                            onUpdateAnnouncement(editingAnnId!!, annTitle, annText, annGrade, annSection, selectedAnnImageUri)
+                                            editingAnnId = null
+                                        } else {
+                                            onAddAnnouncement(
+                                                annTitle,
+                                                annText,
+                                                annGrade,
+                                                annSection,
+                                                annSendNotif,
+                                                selectedAnnImageUri,
+                                                recordedVoiceFilePath,
+                                                recordedVoiceDurationSec,
+                                                context
+                                            )
+                                        }
+                                        annTitle = ""
+                                        annText = ""
+                                        annGrade = "all"
+                                        annSection = "all"
+                                        selectedAnnImageUri = null
+                                        selectedAnnImageName = null
+                                        recordedVoiceFilePath = null
+                                        recordedVoiceDurationSec = 0
+                                        hitMaxRecordingLimit = false
+                                        previewCurrentPosMs = 0
+                                        previewTotalDurMs = 0
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("admin_publish_announcement_btn"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                                enabled = !announcementUploadProgress.isUploading && !isRecordingVoice && annTitle.isNotBlank() && (annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)
+                            ) {
+                                Text(if (editingAnnId == null) "📤 ተማሪዎች ልቀቅ (Post)" else "አስተካክለው አስቀምጥ", fontWeight = FontWeight.Bold)
+                            }
+
+                            if (editingAnnId != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        editingAnnId = null
+                                        annTitle = ""
+                                        annText = ""
+                                        annGrade = "all"
+                                        annSection = "all"
+                                        selectedAnnImageUri = null
+                                        selectedAnnImageName = null
+                                    },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("ይቅር")
+                                }
+                            }
                         }
                     }
                 }
@@ -1947,18 +2075,44 @@ fun AdminDashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "📢 " + ann.title,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "📢 " + ann.title,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFFEF3C7),
+                                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f))
+                                ) {
+                                    val badgeLabel = when {
+                                        ann.targetGrade == "all" -> "ለሁሉም"
+                                        ann.targetSection == "all" -> "ለ${ann.targetGrade}ኛ ክፍል"
+                                        else -> "${ann.targetGrade}-${ann.targetSection}"
+                                    }
+                                    Text(
+                                        text = badgeLabel,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB45309),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Row {
                                 IconButton(
                                     onClick = {
                                         editingAnnId = ann.id
                                         annTitle = ann.title
                                         annText = ann.text
+                                        annGrade = ann.targetGrade.ifBlank { "all" }
+                                        annSection = ann.targetSection.ifBlank { "all" }
                                     }
                                 ) {
                                     Icon(Icons.Default.Edit, contentDescription = "አስተካክል", tint = Color(0xFFD97706))
@@ -2409,6 +2563,164 @@ fun AdminDashboardScreen(
             }
         }
 
+        // ================= SECTION 5.7: HOMEROOM TEACHER CODES =================
+        if (activeSection == AdminSection.TEACHER_CODES) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "👩‍🏫 የክፍል ሀላፊ / ስም ጠሪ መምህራን ኮዶች",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = Color(0xFF059669)
+                    )
+                    Text(
+                        text = "እያንዳንዱ ክፍል (A–መጨረሻ) የራሱ ሚስጥር ኮድ አለው። ከታች ኮዱን አይተው ለስም ጠሪ መምህሩ መስጠት፣ መቀየር ወይም ወደ ነባሪ መመለስ ይችላሉ።",
+                        fontSize = 12.sp,
+                        color = SchoolMuted,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TeacherAuthHelper.GRADES.forEach { g ->
+                        val isSelected = selectedTeacherCodeGrade == g
+                        Button(
+                            onClick = { selectedTeacherCodeGrade = g },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_teacher_code_grade_$g"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isSelected) Color(0xFF059669) else Color(0xFFE2E8F0),
+                                contentColor = if (isSelected) Color.White else Color(0xFF334155)
+                            )
+                        ) {
+                            Text("${g}ኛ", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+
+            item {
+                OutlinedButton(
+                    onClick = { revealAllTeacherCodes = !revealAllTeacherCodes },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = if (revealAllTeacherCodes) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (revealAllTeacherCodes) "ኮዶቹን ደብቅ (Hide Codes)" else "ኮዶቹን አሳይ (Show Codes)",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            val codeMapById = teacherSectionCodes.associateBy { it.id }
+            val gradeSections = TeacherAuthHelper.sectionsForGrade(selectedTeacherCodeGrade)
+
+            items(
+                items = gradeSections,
+                key = { sec -> "${selectedTeacherCodeGrade}_$sec" }
+            ) { sec ->
+                val secKey = TeacherAuthHelper.sectionKey(selectedTeacherCodeGrade, sec)
+                val stored = codeMapById[secKey]
+                val currentCode = stored?.accessCode ?: TeacherAuthHelper.defaultAccessCode(selectedTeacherCodeGrade, sec)
+                val defaultCode = TeacherAuthHelper.defaultAccessCode(selectedTeacherCodeGrade, sec)
+                val isCustomized = currentCode != defaultCode
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_teacher_code_card_$secKey"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, SchoolCardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Grade $selectedTeacherCodeGrade - Section $sec",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isCustomized) Color(0xFFDBEAFE) else Color(0xFFD1FAE5)
+                                ) {
+                                    Text(
+                                        text = if (isCustomized) "Custom" else "Default",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCustomized) SchoolPrimary else Color(0xFF047857),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (revealAllTeacherCodes) "🔑 ኮድ: $currentCode" else "🔑 ኮድ: •••••••",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF059669)
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            IconButton(
+                                onClick = {
+                                    editingTeacherCodeSection = selectedTeacherCodeGrade to sec
+                                    editingTeacherCodeDraft = currentCode
+                                },
+                                modifier = Modifier.testTag("admin_edit_teacher_code_$secKey")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "ኮድ ቀይር",
+                                    tint = SchoolPrimary
+                                )
+                            }
+                            IconButton(
+                                onClick = { onAdminResetTeacherCode(selectedTeacherCodeGrade, sec) },
+                                enabled = isCustomized,
+                                modifier = Modifier.testTag("admin_reset_teacher_code_$secKey")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Restore,
+                                    contentDescription = "ወደ ነባሪ መልስ",
+                                    tint = if (isCustomized) Color(0xFFD97706) else SchoolMuted.copy(alpha = 0.4f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ================= SECTION 6: CREDENTIALS =================
         if (activeSection == AdminSection.CREDENTIALS) {
             item {
@@ -2781,6 +3093,56 @@ fun AdminDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearAllDialog = false }) {
+                    Text("ይቅር")
+                }
+            }
+        )
+    }
+
+    // Edit Homeroom Teacher Code Dialog
+    editingTeacherCodeSection?.let { (g, sec) ->
+        AlertDialog(
+            onDismissRequest = { editingTeacherCodeSection = null },
+            title = {
+                Text(
+                    text = "🔑 Grade $g - Section $sec የመምህር ኮድ መቀየሪያ",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "ለዚህ ክፍል ስም ጠሪ መምህር አዲስ ሚስጥር ኮድ ያስገቡ (ቢያንስ 4 ቁምፊ)፦",
+                        fontSize = 12.sp,
+                        color = SchoolMuted
+                    )
+                    OutlinedTextField(
+                        value = editingTeacherCodeDraft,
+                        onValueChange = { editingTeacherCodeDraft = it },
+                        label = { Text("አዲስ የመምህር ኮድ") },
+                        leadingIcon = { Icon(Icons.Default.Key, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_edit_teacher_code_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAdminUpdateTeacherCode(g, sec, editingTeacherCodeDraft)
+                        editingTeacherCodeSection = null
+                    },
+                    enabled = editingTeacherCodeDraft.trim().length >= 4,
+                    modifier = Modifier.testTag("admin_save_teacher_code_btn")
+                ) {
+                    Text("አስቀምጥ")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingTeacherCodeSection = null }) {
                     Text("ይቅር")
                 }
             }

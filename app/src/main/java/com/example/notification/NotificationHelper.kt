@@ -79,8 +79,8 @@ object NotificationHelper {
 
         val targetLabel = when {
             targetGrade == "all" -> "ለሁሉም ተማሪዎች"
-            targetSection == "all" -> "ለGrade $targetGrade ተማሪዎች"
-            else -> "ለGrade $targetGrade - Section $targetSection"
+            targetSection == "all" -> "ለ${targetGrade}ኛ ክፍል ተማሪዎች"
+            else -> "ለ${targetGrade}ኛ ክፍል (${targetSection}) ተማሪዎች"
         }
 
         val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -328,6 +328,52 @@ object NotificationHelper {
         }
     }
 
+    fun sendResultPublishedNotification(
+        context: Context,
+        grade: String,
+        section: String
+    ): Boolean {
+        createNotificationChannel(context)
+        if (!hasNotificationPermission(context)) return false
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("navigate_to", "results")
+            putExtra("grade", grade)
+            putExtra("section", section)
+        }
+
+        val notifId = nextNotificationId()
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("📊 የ${grade}ኛ ክፍል ($section) ውጤት ተለቋል!")
+            .setContentText("የተሰጥዎትን የተማሪ ኮድ በማስገባት ውጤትዎን አሁኑኑ ይመልከቱ።")
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("ለGrade $grade - Section $section ተማሪዎች የትምህርት ውጤት ተለቋል! በ'ውጤት እይ' ገጽ ገብተው ኮድዎን በማስገባት ስምዎን እና ውጤትዎን ይመልከቱ።\n\n🏫 Wag Seyum Admasu Wosen School / ዋግ ሰዩም አድማሱ ወሰን ት/ቤት")
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setSubText("Wag Seyum Admasu Wosen School")
+
+        return try {
+            val notificationManager = NotificationManagerCompat.from(context)
+            notificationManager.notify(notifId, builder.build())
+            true
+        } catch (e: SecurityException) {
+            false
+        }
+    }
+
     fun sendTestNotification(context: Context): Boolean {
         return sendAnnouncementNotification(
             context = context,
@@ -338,3 +384,4 @@ object NotificationHelper {
         )
     }
 }
+

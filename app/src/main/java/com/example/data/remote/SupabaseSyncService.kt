@@ -8,9 +8,12 @@ import androidx.room.withTransaction
 import com.example.data.local.OfficialRulesData
 import com.example.data.local.SchoolDao
 import com.example.data.local.SchoolDatabase
+import com.example.data.local.TeacherAuthHelper
 import com.example.data.model.AnnouncementEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.StudentResultEntity
+import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.data.model.UsefulLinkEntity
 import com.example.util.PdfHelper
@@ -247,7 +250,7 @@ object SupabaseSyncService {
     private suspend fun fetchRemoteAnnouncementsInternal(): RemoteFetchOutcome<List<AnnouncementEntity>> =
         withContext(Dispatchers.IO) {
             val request = Request.Builder()
-                .url(apiUrl("/announcements?section=not.in.(TEXTBOOK,TEXTBOOK_CHUNK,TEXTBOOK_PAYLOAD,USEFUL_LINK,ANN_MEDIA_CHUNK)&select=*&order=created_at.desc"))
+                .url(apiUrl("/announcements?section=not.in.(TEXTBOOK,TEXTBOOK_CHUNK,TEXTBOOK_PAYLOAD,USEFUL_LINK,ANN_MEDIA_CHUNK,CLASS_RESULTS,TEACHER_AUTH)&select=*&order=created_at.desc"))
                 .header("apikey", API_KEY)
                 .header("Authorization", "Bearer $API_KEY")
                 .get()
@@ -986,6 +989,267 @@ object SupabaseSyncService {
         true
     }
 
+    // 8.4 Homeroom Class Results Cloud Sync (CLASS_RESULTS)
+    data class RemoteClassResultsSection(
+        val grade: String,
+        val section: String,
+        val isPublished: Boolean,
+        val updatedAt: Long,
+        val rows: List<StudentResultEntity>
+    )
+
+    suspend fun pushSectionResults(
+        grade: String,
+        section: String,
+        results: List<StudentResultEntity>,
+        isPublished: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val updatedAt = System.currentTimeMillis()
+        val rowArray = JSONArray()
+        for (r in results) {
+            val rowObj = JSONObject().apply {
+                put("id", r.id)
+                put("code", TeacherAuthHelper.normalizeCode(r.studentCode))
+                put("name", r.studentName.trim())
+                put("total", r.totalScore.trim())
+                put("avg", r.averageScore.trim())
+                put("rank", r.rank.trim())
+                put("passed", r.passed)
+            }
+            rowArray.put(rowObj)
+        }
+        val payload = JSONObject().apply {
+            put("grade", cleanGrade)
+            put("section", cleanSection)
+            put("isPublished", isPublished)
+            put("updatedAt", updatedAt)
+            put("rows", rowArray)
+        }
+        val json = JSONObject().apply {
+            put("id", "res_${cleanGrade}_${cleanSection}")
+            put("title", "[CLASS_RESULTS] Grade $cleanGrade - $cleanSection")
+            put("text", payload.toString())
+            put("target", "${cleanGrade}_${cleanSection}")
+            put("section", "CLASS_RESULTS")
+        }
+        val request = Request.Builder()
+            .url(apiUrl("/announcements"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .header("Prefer", "resolution=merge-duplicates")
+            .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        try {
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error pushing class results for $cleanGrade-$cleanSection", e)
+            false
+        }
+    }
+
+    suspend fun deleteRemoteSectionResults(grade: String, section: String): Boolean = withContext(Dispatchers.IO) {
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val recordId = "res_${cleanGrade}_${cleanSection}"
+        val request = Request.Builder()
+            .url(apiUrl("/announcements?id=eq.$recordId"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .delete()
+            .build()
+        try {
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error deleting class results $recordId", e)
+            false
+        }
+    }
+
+    suspend fun fetchRemoteClassResults(): List<RemoteClassResultsSection> =
+        fetchRemoteClassResultsInternal().data
+
+    private suspend fun fetchRemoteClassResultsInternal(): RemoteFetchOutcome<List<RemoteClassResultsSection>> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(apiUrl("/announcements?section=eq.CLASS_RESULTS&select=*"))
+                .header("apikey", API_KEY)
+                .header("Authorization", "Bearer $API_KEY")
+                .get()
+                .build()
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val body = response.body?.string()?.trimStart() ?: return@withContext RemoteFetchOutcome(emptyList(), false)
+                    if (!body.startsWith("[")) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val arr = JSONArray(body)
+                    val sections = mutableListOf<RemoteClassResultsSection>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val rawText = obj.optString("text")
+                        try {
+                            val payload = JSONObject(rawText)
+                            val grade = payload.optString("grade").trim()
+                            val section = payload.optString("section").trim().uppercase()
+                            val isPublished = payload.optBoolean("isPublished", false)
+                            val updatedAt = payload.optLong("updatedAt", System.currentTimeMillis())
+                            val rowsArr = payload.optJSONArray("rows") ?: JSONArray()
+                            val parsedRows = mutableListOf<StudentResultEntity>()
+                            for (j in 0 until rowsArr.length()) {
+                                val rObj = rowsArr.getJSONObject(j)
+                                val code = TeacherAuthHelper.normalizeCode(rObj.optString("code"))
+                                val name = rObj.optString("name").trim()
+                                if (code.isNotBlank() && name.isNotBlank()) {
+                                    parsedRows.add(
+                                        StudentResultEntity(
+                                            id = rObj.optString("id").ifBlank { "${grade}_${section}_${code}" },
+                                            studentCode = code,
+                                            studentName = name,
+                                            grade = grade,
+                                            section = section,
+                                            totalScore = rObj.optString("total"),
+                                            averageScore = rObj.optString("avg"),
+                                            rank = rObj.optString("rank"),
+                                            passed = rObj.optBoolean("passed", false),
+                                            isPublished = isPublished,
+                                            updatedAt = updatedAt
+                                        )
+                                    )
+                                }
+                            }
+                            if (grade.isNotBlank() && section.isNotBlank()) {
+                                sections.add(
+                                    RemoteClassResultsSection(
+                                        grade = grade,
+                                        section = section,
+                                        isPublished = isPublished,
+                                        updatedAt = updatedAt,
+                                        rows = parsedRows
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    RemoteFetchOutcome(sections, true)
+                }
+            } catch (e: Exception) {
+                logTransientIssue("Error fetching class results", e)
+                RemoteFetchOutcome(emptyList(), false)
+            }
+        }
+
+    data class RemoteCodeLookupResult(
+        val reachedServer: Boolean,
+        val result: StudentResultEntity? = null
+    )
+
+    suspend fun lookupRemotePublishedResultByCode(rawCode: String): RemoteCodeLookupResult = withContext(Dispatchers.IO) {
+        val targetCode = TeacherAuthHelper.normalizeCode(rawCode)
+        if (targetCode.isBlank()) return@withContext RemoteCodeLookupResult(false, null)
+        val outcome = fetchRemoteClassResultsInternal()
+        if (!outcome.reachedServer) {
+            return@withContext RemoteCodeLookupResult(false, null)
+        }
+        for (sec in outcome.data) {
+            if (!sec.isPublished) continue
+            val match = sec.rows.firstOrNull { TeacherAuthHelper.normalizeCode(it.studentCode) == targetCode }
+            if (match != null) {
+                return@withContext RemoteCodeLookupResult(true, match)
+            }
+        }
+        RemoteCodeLookupResult(true, null)
+    }
+
+    // 8.5 Homeroom Teacher Access Codes Cloud Sync (TEACHER_AUTH)
+    suspend fun pushTeacherSectionCode(codeEntity: TeacherSectionCodeEntity): Boolean = withContext(Dispatchers.IO) {
+        val cleanGrade = codeEntity.grade.trim()
+        val cleanSection = codeEntity.section.trim().uppercase()
+        val payload = JSONObject().apply {
+            put("grade", cleanGrade)
+            put("section", cleanSection)
+            put("code", codeEntity.accessCode.trim())
+            put("updatedAt", codeEntity.updatedAt)
+        }
+        val encodedText = android.util.Base64.encodeToString(
+            payload.toString().toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP
+        )
+        val json = JSONObject().apply {
+            put("id", "teacher_code_${cleanGrade}_${cleanSection}")
+            put("title", "[TEACHER_AUTH] ${cleanGrade}_${cleanSection}")
+            put("text", encodedText)
+            put("target", "${cleanGrade}_${cleanSection}")
+            put("section", "TEACHER_AUTH")
+        }
+        val request = Request.Builder()
+            .url(apiUrl("/announcements"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .header("Prefer", "resolution=merge-duplicates")
+            .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        try {
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error pushing teacher auth code", e)
+            false
+        }
+    }
+
+    suspend fun fetchRemoteTeacherCodes(): List<TeacherSectionCodeEntity> =
+        fetchRemoteTeacherCodesInternal().data
+
+    private suspend fun fetchRemoteTeacherCodesInternal(): RemoteFetchOutcome<List<TeacherSectionCodeEntity>> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(apiUrl("/announcements?section=eq.TEACHER_AUTH&select=*"))
+                .header("apikey", API_KEY)
+                .header("Authorization", "Bearer $API_KEY")
+                .get()
+                .build()
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val body = response.body?.string()?.trimStart() ?: return@withContext RemoteFetchOutcome(emptyList(), false)
+                    if (!body.startsWith("[")) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val arr = JSONArray(body)
+                    val list = mutableListOf<TeacherSectionCodeEntity>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val rawText = obj.optString("text")
+                        try {
+                            val decoded = if (rawText.trimStart().startsWith("{")) {
+                                rawText
+                            } else {
+                                String(android.util.Base64.decode(rawText, android.util.Base64.DEFAULT), Charsets.UTF_8)
+                            }
+                            val payload = JSONObject(decoded)
+                            val grade = payload.optString("grade").trim()
+                            val section = payload.optString("section").trim().uppercase()
+                            val code = payload.optString("code").trim()
+                            val updatedAt = payload.optLong("updatedAt", System.currentTimeMillis())
+                            if (grade.isNotBlank() && section.isNotBlank() && code.isNotBlank()) {
+                                list.add(
+                                    TeacherSectionCodeEntity(
+                                        id = TeacherAuthHelper.sectionKey(grade, section),
+                                        grade = grade,
+                                        section = section,
+                                        accessCode = code,
+                                        updatedAt = updatedAt
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    RemoteFetchOutcome(list, true)
+                }
+            } catch (e: Exception) {
+                logTransientIssue("Error fetching teacher auth codes", e)
+                RemoteFetchOutcome(emptyList(), false)
+            }
+        }
+
     // 9. Full Sync: merges cloud data in parallel for instantaneous refresh
     suspend fun syncWithRemote(
         dao: SchoolDao,
@@ -1005,6 +1269,8 @@ object SupabaseSyncService {
             lateinit var rulesOutcome: RemoteFetchOutcome<List<SchoolRuleEntity>>
             lateinit var booksOutcome: RemoteFetchOutcome<List<RemoteTextbook>>
             lateinit var linksOutcome: RemoteFetchOutcome<List<UsefulLinkEntity>>
+            lateinit var resultsOutcome: RemoteFetchOutcome<List<RemoteClassResultsSection>>
+            lateinit var teacherCodesOutcome: RemoteFetchOutcome<List<TeacherSectionCodeEntity>>
 
             // Parallel execution: all requests fire concurrently!
             coroutineScope {
@@ -1013,12 +1279,16 @@ object SupabaseSyncService {
                 val r = async { fetchRemoteRulesInternal() }
                 val t = async { fetchRemoteTextbooksInternal() }
                 val u = async { fetchRemoteUsefulLinksInternal() }
+                val cr = async { fetchRemoteClassResultsInternal() }
+                val tc = async { fetchRemoteTeacherCodesInternal() }
 
                 studentOutcomesByGrade = s?.await() ?: emptyMap()
                 annOutcome = a.await()
                 rulesOutcome = r.await()
                 booksOutcome = t.await()
                 linksOutcome = u.await()
+                resultsOutcome = cr.await()
+                teacherCodesOutcome = tc.await()
             }
 
             val anyStudentServerReachable = studentOutcomesByGrade.values.any { it.reachedServer }
@@ -1026,7 +1296,9 @@ object SupabaseSyncService {
                 annOutcome.reachedServer ||
                 rulesOutcome.reachedServer ||
                 booksOutcome.reachedServer ||
-                linksOutcome.reachedServer
+                linksOutcome.reachedServer ||
+                resultsOutcome.reachedServer ||
+                teacherCodesOutcome.reachedServer
 
             if (!anyServerReachable) {
                 return@withContext SyncResult(
@@ -1039,6 +1311,8 @@ object SupabaseSyncService {
             var remoteRules = rulesOutcome.data
             val remoteTextbooks = booksOutcome.data
             val remoteUsefulLinks = linksOutcome.data
+            val remoteClassResults = resultsOutcome.data
+            val remoteTeacherCodes = teacherCodesOutcome.data
 
             // Capture existing state before merging so we know what is brand new and avoid redundant SQLite writes
             val existingStudentsById = if (syncStudents) {
@@ -1051,6 +1325,8 @@ object SupabaseSyncService {
             val existingLinksById = dao.getAllUsefulLinksDirect().associateBy { it.id }
             val existingLinkIds = existingLinksById.keys
             val existingBooksById = dao.getAllTextbooksDirect().associateBy { it.id }
+            val existingResults = dao.getAllResultsDirect()
+            val existingTeacherCodesById = dao.getAllTeacherSectionCodesDirect().associateBy { it.id }
 
             val syncPrefs = context?.getSharedPreferences("wag_sync_state", Context.MODE_PRIVATE)
             val hasCompletedInitialSync = syncPrefs?.getBoolean("has_completed_initial_sync", false) ?: false
@@ -1064,6 +1340,7 @@ object SupabaseSyncService {
             val newLinks = mutableListOf<UsefulLinkEntity>()
             var mergedTextbooks = 0
             val newTextbooks = mutableListOf<RemoteTextbook>()
+            val newlyPublishedResultSections = mutableListOf<RemoteClassResultsSection>()
 
             // Prepare diffed student writes + safe per-grade deletion propagation (zero SQLite writes when unchanged)
             val studentsToUpsert = mutableListOf<StudentEntity>()
@@ -1284,11 +1561,72 @@ object SupabaseSyncService {
                 clearAllBooks = true
             }
 
+            // Prepare diffed Class Results writes & server-deletion cleanup
+            val existingResultsBySection = existingResults.groupBy {
+                TeacherAuthHelper.sectionKey(it.grade, it.section)
+            }
+            val resultSectionsToReplace = mutableListOf<RemoteClassResultsSection>()
+            val draftPrefs = context?.getSharedPreferences("wag_result_draft_prefs", Context.MODE_PRIVATE)
+            val preservedLocalDraftKeys = existingResultsBySection.keys.filter { secKey ->
+                draftPrefs?.getBoolean("local_draft_$secKey", false) == true &&
+                    existingResultsBySection[secKey]?.none { it.isPublished } == true
+            }.toSet()
+
+            val activeRemoteSectionKeys = mutableListOf<String>()
+            var clearAllResults = false
+            var resultKeysToRetain: List<String>? = null
+
+            if (resultsOutcome.reachedServer) {
+                for (remoteSec in remoteClassResults) {
+                    val secKey = TeacherAuthHelper.sectionKey(remoteSec.grade, remoteSec.section)
+                    activeRemoteSectionKeys.add(secKey)
+                    val existingSecRows = existingResultsBySection[secKey].orEmpty()
+                    val wasPublished = existingSecRows.any { it.isPublished }
+                    if (remoteSec.isPublished && !wasPublished && (hasCompletedInitialSync || existingResults.isNotEmpty())) {
+                        newlyPublishedResultSections.add(remoteSec)
+                    }
+                    // Skip overwriting if local device has newer unpushed local edits
+                    val hasNewerLocalDraft = secKey in preservedLocalDraftKeys &&
+                        (existingSecRows.maxOfOrNull { it.updatedAt } ?: 0L) > remoteSec.updatedAt
+                    if (!hasNewerLocalDraft) {
+                        val existingComparable = existingSecRows.sortedBy { it.id }
+                        val remoteComparable = remoteSec.rows.sortedBy { it.id }
+                        if (existingComparable != remoteComparable) {
+                            resultSectionsToReplace.add(remoteSec)
+                        }
+                    }
+                }
+                val retainKeys = (activeRemoteSectionKeys + preservedLocalDraftKeys).distinct()
+                val staleKeysExist = existingResultsBySection.keys.any { it !in retainKeys }
+                if (staleKeysExist) {
+                    if (retainKeys.isEmpty()) {
+                        clearAllResults = true
+                    } else {
+                        resultKeysToRetain = retainKeys
+                    }
+                }
+            }
+
+            // Prepare diffed Teacher Access Codes writes
+            val teacherCodesToUpsert = mutableListOf<TeacherSectionCodeEntity>()
+            if (teacherCodesOutcome.reachedServer && remoteTeacherCodes.isNotEmpty()) {
+                for (remoteCode in remoteTeacherCodes) {
+                    val existing = existingTeacherCodesById[remoteCode.id]
+                    if (existing == null ||
+                        (remoteCode.updatedAt >= existing.updatedAt && remoteCode.accessCode != existing.accessCode)
+                    ) {
+                        teacherCodesToUpsert.add(remoteCode)
+                    }
+                }
+            }
+
             val hasAnyDbWrites = studentsToUpsert.isNotEmpty() || studentIdsToDelete.isNotEmpty() ||
                 annToUpsert.isNotEmpty() || annValidIds != null || clearAllAnnouncements ||
                 rulesToUpsert.isNotEmpty() || ruleValidIds != null || clearAllRules ||
                 linksToUpsert.isNotEmpty() || linkValidIds != null || clearAllLinks ||
-                booksToUpsert.isNotEmpty() || bookValidIds != null || clearAllBooks
+                booksToUpsert.isNotEmpty() || bookValidIds != null || clearAllBooks ||
+                resultSectionsToReplace.isNotEmpty() || clearAllResults || resultKeysToRetain != null ||
+                teacherCodesToUpsert.isNotEmpty()
 
             if (hasAnyDbWrites) {
                 val applyWrites: suspend () -> Unit = {
@@ -1310,6 +1648,20 @@ object SupabaseSyncService {
                     if (clearAllLinks) dao.deleteAllUsefulLinks() else linkValidIds?.let { dao.deleteUsefulLinksNotIn(it) }
                     if (booksToUpsert.isNotEmpty()) dao.insertTextbooks(booksToUpsert)
                     if (clearAllBooks) dao.deleteAllTextbooks() else bookValidIds?.let { dao.deleteTextbooksNotIn(it) }
+                    for (sec in resultSectionsToReplace) {
+                        dao.deleteResultsForSection(sec.grade, sec.section)
+                        if (sec.rows.isNotEmpty()) {
+                            dao.insertStudentResults(sec.rows)
+                        }
+                    }
+                    if (clearAllResults) {
+                        dao.deleteAllStudentResults()
+                    } else if (resultKeysToRetain != null) {
+                        dao.deleteResultsNotInSectionKeys(resultKeysToRetain)
+                    }
+                    if (teacherCodesToUpsert.isNotEmpty()) {
+                        dao.insertTeacherSectionCodes(teacherCodesToUpsert)
+                    }
                 }
 
                 val db = context?.let { SchoolDatabase.getInstance(it) }
@@ -1324,7 +1676,7 @@ object SupabaseSyncService {
                 syncPrefs?.edit()?.putBoolean("has_completed_initial_sync", true)?.apply()
             }
 
-            // Trigger Push Notifications on the student's phone for ALL newly published items from Admin:
+            // Trigger Push Notifications on the student's phone for ALL newly published items from Admin / Teachers:
             if (context != null) {
                 // 1. New PDF Textbook notifications
                 val newBookTitles = newTextbooks.map { it.title }.toSet()
@@ -1378,6 +1730,15 @@ object SupabaseSyncService {
                         context = context,
                         title = rule.title,
                         text = rule.getCleanRuleText()
+                    )
+                }
+
+                // 5. Newly Published Class Results notifications
+                for (resSec in newlyPublishedResultSections.take(2)) {
+                    NotificationHelper.sendResultPublishedNotification(
+                        context = context,
+                        grade = resSec.grade,
+                        section = resSec.section
                     )
                 }
             }
