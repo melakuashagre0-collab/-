@@ -46,7 +46,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -148,7 +151,7 @@ fun SchoolTopBar(
                 .background(topBarGradient)
                 .statusBarsPadding()
                 .border(1.dp, topBarBorder, topBarShape)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 14.dp, vertical = 9.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -178,8 +181,8 @@ fun SchoolTopBar(
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .padding(end = 10.dp)
-                                    .size(42.dp)
+                                    .padding(end = 8.dp)
+                                    .size(40.dp)
                                     .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -187,24 +190,35 @@ fun SchoolTopBar(
                                     imageVector = Icons.Default.School,
                                     contentDescription = "School Logo",
                                     tint = SchoolGold,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
                         }
 
                         Column(modifier = Modifier.padding(end = 6.dp)) {
+                            val topTextStyle = TextStyle(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Center,
+                                    trim = LineHeightStyle.Trim.Both
+                                )
+                            )
                             Text(
                                 text = title,
+                                style = topTextStyle,
                                 color = Color.White,
-                                fontSize = 17.sp,
+                                fontSize = 16.sp,
+                                lineHeight = 19.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = subtitle,
+                                style = topTextStyle,
                                 color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
+                                lineHeight = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -304,7 +318,7 @@ fun SchoolTopBar(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(5.dp))
 
                 // Network & Cloud Database sync status badge
                 Row(
@@ -341,8 +355,16 @@ fun SchoolTopBar(
                                 } else {
                                     appLanguage.pick("📴 Offline (በስልኩ ዳታ ይሰራል)", "📴 Offline (Using Local Data)")
                                 },
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    lineHeightStyle = LineHeightStyle(
+                                        alignment = LineHeightStyle.Alignment.Center,
+                                        trim = LineHeightStyle.Trim.Both
+                                    )
+                                ),
                                 color = Color.White,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
+                                lineHeight = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

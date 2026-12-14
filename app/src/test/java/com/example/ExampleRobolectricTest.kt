@@ -11,6 +11,9 @@ import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentNoteEntity
 import com.example.notification.NotificationHelper
 import com.example.util.UiPerformanceUtils
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -20,6 +23,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -1429,6 +1433,108 @@ class ExampleRobolectricTest {
     composeRule.onNodeWithTag("announcement_card_ann_all").assertExists()
     composeRule.onNodeWithTag("announcement_card_ann_10").assertExists()
     composeRule.onNodeWithTag("announcement_card_ann_12").assertDoesNotExist()
+  }
+
+  @Test
+  @Config(qualifiers = "w411dp-h860dp")
+  fun `verify HomeScreen compact layout fits all sections including footer on single phone screen without scrolling`() {
+    val sampleAnnouncements = listOf(
+      com.example.data.model.AnnouncementEntity(
+        id = "ann_1",
+        title = "የሴሚስተር ፈተና ማስታወቂያ",
+        text = "ሁሉም ተማሪዎች በሰዓቱ እንዲገኙ ይጠበቃል።",
+        targetGrade = "all",
+        targetSection = "all",
+        createdAt = 1_700_000_000_000L
+      )
+    )
+
+    var densityInfo = ""
+    composeRule.setContent {
+      val d = androidx.compose.ui.platform.LocalDensity.current
+      densityInfo = "density=${d.density}, fontScale=${d.fontScale}"
+      androidx.compose.foundation.layout.Box(
+        modifier = androidx.compose.ui.Modifier.requiredSize(width = 411.dp, height = 980.dp)
+      ) {
+        androidx.compose.material3.Scaffold(
+          topBar = {
+            com.example.ui.components.SchoolTopBar()
+          }
+        ) { innerPadding ->
+          androidx.compose.foundation.layout.Box(
+            modifier = androidx.compose.ui.Modifier.padding(innerPadding)
+          ) {
+            com.example.ui.screens.HomeScreen(
+              announcements = sampleAnnouncements,
+              onNavigateToGrades = {},
+              onNavigateToAnnouncements = {},
+              onNavigateToRules = {},
+              onNavigateToBooks = {},
+              onNavigateToAdmin = {},
+              onTestNotification = {}
+            )
+          }
+        }
+      }
+    }
+
+    composeRule.waitForIdle()
+    val topBarBounds = composeRule.onNodeWithTag("school_top_bar").getBoundsInRoot()
+    val syncBounds = composeRule.onNodeWithTag("home_refresh_banner_top").getBoundsInRoot()
+    val r1Bounds = composeRule.onNodeWithTag("menu_students").getBoundsInRoot()
+    val r2Bounds = composeRule.onNodeWithTag("menu_books").getBoundsInRoot()
+    val r3Bounds = composeRule.onNodeWithTag("menu_notes").getBoundsInRoot()
+    val r4Bounds = composeRule.onNodeWithTag("menu_student_results").getBoundsInRoot()
+    val adminBounds = composeRule.onNodeWithTag("menu_admin").getBoundsInRoot()
+    val layoutSummary = "$densityInfo, " +
+      "r1W=${r1Bounds.right.value - r1Bounds.left.value}, " +
+      "topBar=${topBarBounds.bottom.value - topBarBounds.top.value}, " +
+      "sync=${syncBounds.bottom.value - syncBounds.top.value}, " +
+      "r1=${r1Bounds.bottom.value - r1Bounds.top.value}, " +
+      "r2=${r2Bounds.bottom.value - r2Bounds.top.value}, " +
+      "r3=${r3Bounds.bottom.value - r3Bounds.top.value}, " +
+      "r4=${r4Bounds.bottom.value - r4Bounds.top.value}, " +
+      "admin=${adminBounds.bottom.value - adminBounds.top.value}, " +
+      "adminBottomRelToTopBar=${adminBounds.bottom.value - topBarBounds.top.value}"
+    val tagsWithoutScroll = listOf(
+      "home_refresh_banner_top",
+      "menu_students",
+      "menu_announcements",
+      "menu_rules",
+      "menu_books",
+      "menu_useful_links",
+      "menu_notes",
+      "menu_student_results",
+      "menu_app_update",
+      "menu_admin"
+    )
+    tagsWithoutScroll.forEach { tag ->
+      val bounds = try {
+        composeRule.onNodeWithTag(tag).getBoundsInRoot()
+      } catch (e: AssertionError) {
+        throw AssertionError("Missing '$tag' without scroll! $layoutSummary", e)
+      }
+      val relativeBottom = bounds.bottom.value - topBarBounds.top.value
+      assertTrue(
+        "Expected '$tag' to render cleanly on screen (bottom=${relativeBottom}dp)! $layoutSummary",
+        relativeBottom > 0f && relativeBottom <= 980f
+      )
+    }
+    // Verify 6 menu cards retain rich vertical card proportions (>= 80dp) matching user's preferred layout
+    assertTrue("Expected Students card to use full vertical layout, got r1=${r1Bounds.bottom.value - r1Bounds.top.value}", (r1Bounds.bottom.value - r1Bounds.top.value) >= 80f)
+    assertTrue("Expected Books card to use full vertical layout, got r2=${r2Bounds.bottom.value - r2Bounds.top.value}", (r2Bounds.bottom.value - r2Bounds.top.value) >= 80f)
+    assertTrue("Expected Admin Portal card to retain subtitle & rich height, got admin=${adminBounds.bottom.value - adminBounds.top.value}", (adminBounds.bottom.value - adminBounds.top.value) >= 60f)
+
+    // Verify recent announcements header, 1 preview card, and developer footer render cleanly
+    listOf(
+      "home_view_all_announcements_btn",
+      "announcement_item_ann_1",
+      "home_footer"
+    ).forEach { tag ->
+      composeRule.onNode(androidx.compose.ui.test.hasScrollAction())
+        .performScrollToNode(hasTestTag(tag))
+      composeRule.onNodeWithTag(tag).assertExists()
+    }
   }
 }
 

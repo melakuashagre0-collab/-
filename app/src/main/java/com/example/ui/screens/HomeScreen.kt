@@ -63,7 +63,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,6 +100,14 @@ import com.example.util.AppUpdater
 import com.example.util.UiPerformanceUtils
 import com.example.util.VoicePlayerManager
 import com.example.util.rememberFileExists
+
+private val CompactHomeTextStyle = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.Both
+    )
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -183,7 +194,7 @@ fun HomeScreen(
         onOpenReleaseInBrowser = onOpenReleaseInBrowser
     )
 
-    val recentAnnouncements = remember(announcements) { announcements.take(3) }
+    val recentAnnouncements = remember(announcements) { announcements.take(1) }
 
     PullToRefreshBox(
         isRefreshing = isSyncing,
@@ -194,8 +205,8 @@ fun HomeScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
         // ==========================================
         // 1. TOP DATA SYNC / REFRESH BANNER
@@ -235,7 +246,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("home_refresh_banner_top"),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(17.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent)
             ) {
@@ -243,8 +254,8 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(syncSurface)
-                        .border(1.dp, syncBorder, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .border(1.dp, syncBorder, RoundedCornerShape(17.dp))
+                        .padding(horizontal = 13.dp, vertical = 9.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -260,31 +271,37 @@ fun HomeScreen(
                                 shape = CircleShape,
                                 color = (if (isDark) Color(0xFF10B981) else Color(0xFF059669)).copy(alpha = 0.20f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.5f)),
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(35.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Sync,
                                         contentDescription = null,
                                         tint = if (isDark) Color(0xFF34D399) else Color(0xFF059669),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
 
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = appLanguage.pick("🔄 የድሮ መረጃዎችን አድስ (Sync)", "🔄 Refresh & Sync Data"),
+                                    style = CompactHomeTextStyle,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
-                                    color = if (isDark) Color(0xFF34D399) else Color(0xFF047857)
+                                    lineHeight = 16.sp,
+                                    color = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = appLanguage.pick(
                                         "አዳዲስ ማስታወቂያዎችንና መጽሐፍትን ከሰርቨር ጋር ያመሳስሉ",
-                                        "Sync latest announcements & textbooks from cloud"
+                                        "Sync new notices & books with server"
                                     ),
-                                    fontSize = 10.sp,
+                                    style = CompactHomeTextStyle,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 13.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -300,14 +317,16 @@ fun HomeScreen(
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (isDark) Color(0xFF059669) else Color(0xFF10B981)
                             ),
-                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
                             modifier = Modifier.testTag("home_refresh_top_btn")
                         ) {
                             Text(
-                                text = if (isSyncing) appLanguage.pick("በማደስ ላይ...", "Syncing...") else "Refresh",
-                                fontSize = 11.sp,
+                                text = if (isSyncing) appLanguage.pick("በማደስ...", "Syncing...") else "Refresh",
+                                style = CompactHomeTextStyle,
+                                fontSize = 12.sp,
+                                lineHeight = 14.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White
                             )
@@ -326,10 +345,10 @@ fun HomeScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onCheckAppUpdate() }
                         .testTag("home_update_available_banner"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.72f) else Color(0xFFE0F2FE)
@@ -342,26 +361,26 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Surface(
                                 shape = CircleShape,
                                 color = Color(0xFF0284C7).copy(alpha = 0.18f),
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.SystemUpdate,
                                         contentDescription = null,
                                         tint = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
@@ -372,32 +391,36 @@ fun HomeScreen(
                                         "🆕 New App Update Available (v${availableUpdateRelease.versionName})"
                                     ),
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = if (isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 14.sp,
+                                    color = if (isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = appLanguage.pick(
                                         "ከቤትዎ ሆነው ቀጥታ ለማዘመን እዚህ ይንኩ",
                                         "Tap here to download & update directly"
                                     ),
-                                    fontSize = 11.sp,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = Color(0xFF0284C7)
                         ) {
                             Text(
                                 text = appLanguage.pick("አፕዴት", "Update"),
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -409,28 +432,34 @@ fun HomeScreen(
         // 2. NAVIGATION GRID (Vibrant 3D Cards + Admin Portal)
         // ==========================================
         item(key = "navigation_grid", contentType = "nav_grid") {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                // Uniform Square Cards (2x2 Grid)
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                // Balanced 2x3 Cards Grid
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HomeMenuCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         icon = Icons.Default.School,
                         accentColor = Color(0xFF2563EB), // Vibrant Royal Blue
                         tagText = "Grades 9-12",
                         title = appLanguage.pick("ተማሪዎች", "Students"),
                         subtitle = appLanguage.pick(
                             "የተማሪዎች ክፍሎች እና ስም ዝርዝር ይመልከቱ",
-                            "View student classes and name lists"
+                            "Classes and name lists"
                         ),
                         testTag = "menu_students",
                         isDark = isDark,
                         onClick = onNavigateToGrades
                     )
                     HomeMenuCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         icon = Icons.Default.Campaign,
                         accentColor = Color(0xFFF59E0B), // Vibrant Amber / Tangerine
                         tagText = appLanguage.pick("ዜናና መረጃ", "News & Alerts"),
@@ -443,26 +472,32 @@ fun HomeScreen(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HomeMenuCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         icon = Icons.Default.Gavel,
                         accentColor = Color(0xFF10B981), // Emerald Mint
                         tagText = appLanguage.pick("ደንቦች", "Rules"),
                         title = appLanguage.pick("የትምህርት ቤት ህጎች", "School Rules"),
                         subtitle = appLanguage.pick(
                             "ደንቦችንና መመሪያዎችን ያንብቡ",
-                            "Read regulations & guidelines"
+                            "Regulations & guidelines"
                         ),
                         testTag = "menu_rules",
                         isDark = isDark,
                         onClick = onNavigateToRules
                     )
-                    // Dedicated Square Books Card with Grade 9-12 inside
+                    // Dedicated Books Card with Grade 9-12 inside
                     BookSquareCardWithGrades(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         accentColor = Color(0xFF0284C7), // Vibrant Cyan / Sky
                         isDark = isDark,
                         appLanguage = appLanguage,
@@ -472,25 +507,31 @@ fun HomeScreen(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HomeMenuCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         icon = Icons.Default.Language,
                         accentColor = Color(0xFF0D9488), // Ocean Teal
                         tagText = "Links",
                         title = appLanguage.pick("ጠቃሚ ሊንኮች", "Useful Links"),
                         subtitle = appLanguage.pick(
                             "የፈተና ውጤት፣ ቴሌግራም",
-                            "Exam results, official portals"
+                            "Exam results & portals"
                         ),
                         testTag = "menu_useful_links",
                         isDark = isDark,
                         onClick = onNavigateToUsefulLinks
                     )
                     HomeMenuCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         icon = Icons.Default.EditNote,
                         accentColor = Color(0xFFEA580C), // Vibrant Burnt Orange
                         tagText = "Note Book",
@@ -538,7 +579,7 @@ fun HomeScreen(
                     tagText = appLanguage.pick("መምህራን እና አስተዳደር", "Teachers & Admin"),
                     title = "Admin Portal",
                     subtitle = appLanguage.pick(
-                        "ለመምህራን (ስም ጠሪ) እና ለትምህርት ቤት አስተዳደር",
+                        "ለመምህራን (ስም ጠሪ) እና ለት/ቤት አስተዳደር",
                         "Homeroom teachers & School administration"
                     ),
                     testTag = "menu_admin",
@@ -549,23 +590,25 @@ fun HomeScreen(
         }
 
         // ==========================================
-        // 3. RECENT ANNOUNCEMENTS (3D Glass Cards)
+        // 3. RECENT ANNOUNCEMENTS (Balanced Preview)
         // ==========================================
-        item {
+        item(key = "recent_announcements_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier.weight(0.9f),
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(text = "📢", fontSize = 16.sp)
+                    Text(text = "📢", fontSize = 14.sp, style = CompactHomeTextStyle, lineHeight = 17.sp)
                     Text(
                         text = appLanguage.pick("የቅርብ ጊዜ ማስታወቂያዎች", "Recent Announcements"),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = CompactHomeTextStyle,
+                        fontSize = 13.5.sp,
+                        lineHeight = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 2,
@@ -573,27 +616,31 @@ fun HomeScreen(
                     )
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     modifier = Modifier
-                        .weight(1.1f, fill = false)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onNavigateToAnnouncements() }
                         .testTag("home_view_all_announcements_btn")
                 ) {
+                    val viewAllText = if (announcements.size > 1) {
+                        appLanguage.pick("ሁሉን (${announcements.size}) ይመልከቱ →", "View All (${announcements.size}) →")
+                    } else {
+                        appLanguage.pick("ሁሉን ማስታወቂያ ይመልከቱ →", "View All Notices →")
+                    }
                     Text(
-                        text = appLanguage.pick(
-                            "ሁሉን ማስታወቂያ ይህንን ነክተው ይመልከቱ",
-                            "Tap here to view all announcements →"
-                        ),
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
+                        text = viewAllText,
+                        style = CompactHomeTextStyle,
+                        fontSize = 10.5.sp,
+                        lineHeight = 13.sp,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
@@ -604,8 +651,10 @@ fun HomeScreen(
         if (recentAnnouncements.isEmpty()) {
             item(key = "empty_ann", contentType = "empty") {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_empty_announcements"),
+                    shape = RoundedCornerShape(12.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.Transparent)
                 ) {
@@ -613,8 +662,8 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(GlassEffects.surfaceBrush(isDark = isDark, accent = Color(0xFFF59E0B)))
-                            .border(1.dp, GlassEffects.borderBrush(isDark = isDark, accent = Color(0xFFF59E0B)), RoundedCornerShape(16.dp))
-                            .padding(24.dp),
+                            .border(1.dp, GlassEffects.borderBrush(isDark = isDark, accent = Color(0xFFF59E0B)), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -622,8 +671,10 @@ fun HomeScreen(
                                 "አዲስ ማስታወቂያ ሲኖር እዚህ ይታያል።",
                                 "New announcements will appear here."
                             ),
+                            style = CompactHomeTextStyle,
                             color = SchoolMuted,
-                            fontSize = 13.sp
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp
                         )
                     }
                 }
@@ -639,6 +690,7 @@ fun HomeScreen(
                 AnnouncementItemCard(
                     announcement = item,
                     isDark = isDark,
+                    isCompact = true,
                     photoDownloadState = photoDownloadProgressMap[item.id],
                     voiceDownloadState = voiceDownloadProgressMap[item.id],
                     isVoicePlaying = playingVoiceId == item.id && isVoicePlaying,
@@ -707,51 +759,37 @@ fun HomeScreen(
         }
 
         // ==========================================
-        // 8. FOOTER WITH DEVELOPER SIGNATURE
+        // 8. SLEEK FOOTER WITH DEVELOPER SIGNATURE
         // ==========================================
         item(key = "home_footer", contentType = "footer") {
-            Column(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp, bottom = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(top = 2.dp, bottom = 4.dp)
+                    .testTag("home_footer"),
+                shape = RoundedCornerShape(12.dp),
+                color = (if (isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9)).copy(alpha = 0.88f),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1)
+                )
             ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = (if (isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9)).copy(alpha = 0.85f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(text = "🏫", fontSize = 12.sp)
-                        Text(
-                            text = "Wag Sium Admasu School Management",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "⭐ @app developer bereket melaku ⭐",
-                        fontSize = 11.sp,
+                        text = "🏫 Wag Seyum School  •  ⭐ @app developer bereket melaku ⭐",
+                        style = CompactHomeTextStyle,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -761,7 +799,7 @@ fun HomeScreen(
 }
 
 // ==========================================
-// 3D Elevated Menu Card Component (Colorful & Fast, No Glassmorphism)
+// 3D Elevated Menu Card Component (Rich Vertical Layout matching user design)
 // ==========================================
 @Composable
 fun HomeMenuCard(
@@ -789,91 +827,85 @@ fun HomeMenuCard(
 
     Card(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(18.dp))
             .clickable { onClick() }
             .testTag(testTag),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardSurface),
         border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder)
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(accentColor, RoundedCornerShape(10.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Vibrant Raised Icon Emblem
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .background(accentColor, RoundedCornerShape(16.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    // Mini pill or arrow indicator
-                    if (tagText.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = accentColor.copy(alpha = 0.14f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
-                        ) {
-                            Text(
-                                text = tagText,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accentColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    } else {
-                        Surface(
-                            shape = CircleShape,
-                            color = accentColor.copy(alpha = 0.12f),
-                            modifier = Modifier.size(26.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowForward,
-                                    contentDescription = null,
-                                    tint = accentColor,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                if (tagText.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = accentColor.copy(alpha = 0.08f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            accentColor.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        Text(
+                            text = tagText,
+                            style = CompactHomeTextStyle,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp)
+                        )
+                    }
+                }
+            }
 
+            Spacer(modifier = Modifier.height(7.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = title,
+                    style = CompactHomeTextStyle,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(3.dp))
-
                 Text(
                     text = subtitle,
+                    style = CompactHomeTextStyle,
                     fontSize = 11.sp,
-                    lineHeight = 15.sp,
+                    lineHeight = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -891,6 +923,7 @@ fun AnnouncementItemCard(
     announcement: AnnouncementEntity,
     isDark: Boolean = false,
     modifier: Modifier = Modifier,
+    isCompact: Boolean = false,
     photoDownloadState: AnnouncementMediaDownloadState? = null,
     voiceDownloadState: AnnouncementMediaDownloadState? = null,
     isVoicePlaying: Boolean = false,
@@ -905,12 +938,14 @@ fun AnnouncementItemCard(
     val lang = LocalAppLanguage.current
     val cardSurface = if (isDark) Color(0xFF1E293B) else Color(0xFFFFFFFF)
     val cardBorder = if (isDark) Color(0xFF334155) else Color(0xFFE2E8F0)
+    val hasPhoto = !announcement.imageUrl.isNullOrBlank() || !announcement.localImagePath.isNullOrBlank()
+    val hasVoice = !announcement.voiceUrl.isNullOrBlank() || !announcement.localVoicePath.isNullOrBlank()
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("announcement_item_${announcement.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(if (isCompact) 12.dp else 18.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardSurface),
         border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder)
@@ -918,8 +953,14 @@ fun AnnouncementItemCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(
+                    horizontal = if (isCompact) 10.dp else 16.dp,
+                    vertical = if (isCompact) 5.dp else 16.dp
+                )
         ) {
+            val dateStr = remember(announcement.createdAt) {
+                UiPerformanceUtils.formatShortDate(announcement.createdAt)
+            }
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -928,14 +969,20 @@ fun AnnouncementItemCard(
                 ) {
                     Text(
                         text = "📢 " + announcement.title,
+                        style = if (isCompact) CompactHomeTextStyle else MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        fontSize = if (isCompact) 11.5.sp else 15.sp,
+                        lineHeight = if (isCompact) 14.sp else 20.sp,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = if (isCompact) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
 
+                    Spacer(modifier = Modifier.width(6.dp))
+
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(6.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                     ) {
@@ -945,40 +992,46 @@ fun AnnouncementItemCard(
                             else -> "${announcement.targetGrade}-${announcement.targetSection}"
                         }
                         Text(
-                            text = audience,
+                            text = if (isCompact) "$audience • $dateStr" else audience,
+                            style = if (isCompact) CompactHomeTextStyle else MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontSize = 11.sp,
+                            fontSize = if (isCompact) 8.5.sp else 11.sp,
+                            lineHeight = if (isCompact) 11.sp else 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(
+                                horizontal = if (isCompact) 5.dp else 7.dp,
+                                vertical = if (isCompact) 1.dp else 3.dp
+                            )
                         )
                     }
                 }
 
                 if (announcement.text.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(if (isCompact) 2.dp else 8.dp))
                     Text(
                         text = announcement.text,
-                        fontSize = 13.sp,
+                        style = if (isCompact) CompactHomeTextStyle else MaterialTheme.typography.bodySmall,
+                        fontSize = if (isCompact) 10.sp else 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 18.sp,
-                        maxLines = 3,
+                        lineHeight = if (isCompact) 13.sp else 18.sp,
+                        maxLines = if (isCompact) 1 else 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                if (!announcement.imageUrl.isNullOrBlank() || !announcement.localImagePath.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                if (hasPhoto) {
+                    Spacer(modifier = Modifier.height(if (isCompact) 3.dp else 10.dp))
                     AnnouncementPhotoAttachment(
                         announcement = announcement,
                         downloadState = photoDownloadState,
-                        thumbnailHeightDp = 150,
+                        thumbnailHeightDp = if (isCompact) 48 else 150,
                         onDownloadPhoto = onDownloadPhoto,
                         onOpenLocalPhoto = onOpenLocalPhoto
                     )
                 }
 
-                if (!announcement.voiceUrl.isNullOrBlank() || !announcement.localVoicePath.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                if (hasVoice) {
+                    Spacer(modifier = Modifier.height(if (isCompact) 3.dp else 10.dp))
                     AnnouncementVoicePlayerBar(
                         announcement = announcement,
                         downloadState = voiceDownloadState,
@@ -991,22 +1044,22 @@ fun AnnouncementItemCard(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                if (!isCompact) {
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                val dateStr = remember(announcement.createdAt) {
-                    UiPerformanceUtils.formatShortDate(announcement.createdAt)
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "🕒 $dateStr",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = SchoolMuted
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "🕒 $dateStr",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SchoolMuted
+                        )
+                    }
                 }
             }
         }
@@ -1030,78 +1083,90 @@ fun BookSquareCardWithGrades(
 
     Card(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(18.dp))
             .clickable { onOpenAllBooks() }
             .testTag("menu_books"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardSurface),
         border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder)
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(accentColor, RoundedCornerShape(10.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Vibrant Raised Icon Emblem
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .background(accentColor, RoundedCornerShape(14.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MenuBook,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = accentColor.copy(alpha = 0.14f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
-                    ) {
-                        Text(
-                            text = "PDF Books",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.MenuBook,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = accentColor.copy(alpha = 0.08f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        accentColor.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Text(
+                        text = "PDF Books",
+                        style = CompactHomeTextStyle,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp)
+                    )
+                }
+            }
 
+            Spacer(modifier = Modifier.height(7.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = appLanguage.pick("የተማሪዎች መጽሐፍት", "Student Textbooks"),
+                    style = CompactHomeTextStyle,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 14.sp,
+                    lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = appLanguage.pick("ከ9ኛ–12ኛ መጽሐፍት", "Grades 9–12 Books"),
+                    style = CompactHomeTextStyle,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Text(
-                    text = appLanguage.pick("ከ9ኛ–12ኛ መጽሐፍት", "Grades 9–12 Textbooks"),
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Grades 9, 10, 11, 12 decorative badges (tapping card always opens Grade selection cleanly)
+                // Grades 9, 10, 11, 12 badges
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1119,19 +1184,23 @@ fun BookSquareCardWithGrades(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("home_grade_chip_$g"),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(7.dp),
                             color = chipColor,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.4f))
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, Color.White.copy(alpha = 0.4f))
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 5.dp),
+                                modifier = Modifier.padding(vertical = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = appLanguage.pick("${g}ኛ", "G$g"),
-                                    fontSize = 10.sp,
+                                    style = CompactHomeTextStyle,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -1143,7 +1212,7 @@ fun BookSquareCardWithGrades(
 }
 
 // ==========================================
-// 3D Elevated Full-Width Student Results Card (Code-Only Lookup)
+// 3D Elevated Side-by-Side Student Results Card (Code-Only Lookup)
 // ==========================================
 @Composable
 fun StudentResultsWideCard(
@@ -1159,10 +1228,10 @@ fun StudentResultsWideCard(
     Card(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(17.dp))
             .clickable { onClick() }
             .testTag("menu_student_results"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(17.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardSurface),
         border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder)
@@ -1171,43 +1240,45 @@ fun StudentResultsWideCard(
             modifier = Modifier
                 .fillMaxSize()
                 .defaultMinSize(minHeight = 48.dp)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 11.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .background(accentColor, RoundedCornerShape(9.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(9.dp)),
+                    .size(35.dp)
+                    .background(accentColor, RoundedCornerShape(10.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Assessment,
                     contentDescription = appLanguage.pick("የተማሪ ውጤት", "Student Results"),
                     tint = Color.White,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = appLanguage.pick("የተማሪ ውጤት", "Student Results"),
+                    style = CompactHomeTextStyle,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(7.dp),
                         color = accentColor.copy(alpha = 0.14f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
@@ -1216,18 +1287,20 @@ fun StudentResultsWideCard(
                     ) {
                         Text(
                             text = appLanguage.pick("በኮድ እይ", "By Code"),
-                            fontSize = 9.5.sp,
+                            style = CompactHomeTextStyle,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = accentColor,
                             maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
                         )
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = null,
                         tint = accentColor,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
@@ -1254,99 +1327,104 @@ fun AdminPortalWideCard(
 
     Card(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(19.dp))
             .clickable { onClick() }
             .testTag(testTag),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(19.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardSurface),
         border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .defaultMinSize(minHeight = 48.dp)
+                .padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .background(accentColor, RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                // Vibrant Raised Royal Violet Icon Emblem
-                Box(
-                    modifier = Modifier
-                        .size(50.dp)
-                        .background(accentColor, RoundedCornerShape(16.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AdminPanelSettings,
-                        contentDescription = title,
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.AdminPanelSettings,
+                    contentDescription = title,
+                    tint = Color.White,
+                    modifier = Modifier.size(23.dp)
+                )
+            }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = title,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (tagText.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = accentColor.copy(alpha = 0.14f),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    accentColor.copy(alpha = 0.35f)
-                                )
-                            ) {
-                                Text(
-                                    text = tagText,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accentColor,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
                     Text(
-                        text = subtitle,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = title,
+                        style = CompactHomeTextStyle,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.5.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (tagText.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = accentColor.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                accentColor.copy(alpha = 0.35f)
+                            )
+                        ) {
+                            Text(
+                                text = tagText,
+                                style = CompactHomeTextStyle,
+                                fontSize = 9.5.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
+                            )
+                        }
+                    }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = accentColor.copy(alpha = 0.14f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                Text(
+                    text = subtitle,
+                    style = CompactHomeTextStyle,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = accentColor.copy(alpha = 0.14f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
             }
         }
@@ -1354,7 +1432,7 @@ fun AdminPortalWideCard(
 }
 
 // ==========================================
-// Compact Slim In-App Update Card (GitHub Releases 1%-100%)
+// Compact Side-by-Side In-App Update Card (GitHub Releases 1%-100%)
 // ==========================================
 @Composable
 fun AppUpdateWideCard(
@@ -1391,10 +1469,10 @@ fun AppUpdateWideCard(
     Card(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(17.dp))
             .clickable { onClick() }
             .testTag("menu_app_update"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(17.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardSurface),
         border = androidx.compose.foundation.BorderStroke(if (hasAvailable) 1.5.dp else 1.dp, cardBorder)
@@ -1403,43 +1481,45 @@ fun AppUpdateWideCard(
             modifier = Modifier
                 .fillMaxSize()
                 .defaultMinSize(minHeight = 48.dp)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 11.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .background(accentColor, RoundedCornerShape(9.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(9.dp)),
+                    .size(35.dp)
+                    .background(accentColor, RoundedCornerShape(10.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.SystemUpdate,
                     contentDescription = appLanguage.pick("አፑን አፕዴት አድርግ", "Update App"),
                     tint = Color.White,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = appLanguage.pick("አፑን አፕዴት", "Update App"),
+                    style = CompactHomeTextStyle,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(7.dp),
                         color = accentColor.copy(alpha = 0.14f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
@@ -1448,19 +1528,21 @@ fun AppUpdateWideCard(
                     ) {
                         Text(
                             text = tagText,
-                            fontSize = 9.5.sp,
+                            style = CompactHomeTextStyle,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = accentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
                         )
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = null,
                         tint = accentColor,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
