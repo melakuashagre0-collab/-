@@ -1582,18 +1582,21 @@ object SupabaseSyncService {
                     activeRemoteSectionKeys.add(secKey)
                     val existingSecRows = existingResultsBySection[secKey].orEmpty()
                     val wasPublished = existingSecRows.any { it.isPublished }
-                    if (remoteSec.isPublished && !wasPublished && (hasCompletedInitialSync || existingResults.isNotEmpty())) {
+                    val existingMaxUpdatedAt = existingSecRows.maxOfOrNull { it.updatedAt } ?: 0L
+                    val existingComparable = existingSecRows.sortedBy { it.id }
+                    val remoteComparable = remoteSec.rows.sortedBy { it.id }
+                    val rowsChanged = existingComparable != remoteComparable
+                    if (remoteSec.isPublished &&
+                        (!wasPublished || (rowsChanged && remoteSec.updatedAt > existingMaxUpdatedAt)) &&
+                        (hasCompletedInitialSync || existingResults.isNotEmpty())
+                    ) {
                         newlyPublishedResultSections.add(remoteSec)
                     }
                     // Skip overwriting if local device has newer unpushed local edits
                     val hasNewerLocalDraft = secKey in preservedLocalDraftKeys &&
-                        (existingSecRows.maxOfOrNull { it.updatedAt } ?: 0L) > remoteSec.updatedAt
-                    if (!hasNewerLocalDraft) {
-                        val existingComparable = existingSecRows.sortedBy { it.id }
-                        val remoteComparable = remoteSec.rows.sortedBy { it.id }
-                        if (existingComparable != remoteComparable) {
-                            resultSectionsToReplace.add(remoteSec)
-                        }
+                        existingMaxUpdatedAt > remoteSec.updatedAt
+                    if (!hasNewerLocalDraft && rowsChanged) {
+                        resultSectionsToReplace.add(remoteSec)
                     }
                 }
                 val retainKeys = (activeRemoteSectionKeys + preservedLocalDraftKeys).distinct()

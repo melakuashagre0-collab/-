@@ -904,6 +904,11 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     isPublished = true
                 )
                 if (pushed) {
+                    NotificationHelper.sendResultPublishedNotification(
+                        context = getApplication(),
+                        grade = cleanGrade,
+                        section = cleanSection
+                    )
                     emitToast("🚀 የGrade $cleanGrade - $cleanSection (${publishedRows.size} ተማሪዎች) ውጤት ተለቋል! ተማሪዎች በኮዳቸው ማየት ይችላሉ።")
                 } else {
                     emitToast("⚠️ ውጤቱ በስልክ ተቀምጧል፤ ወደ ሰርቨር መላክ ግን አልተሳካም (ኢንተርኔት ያረጋግጡ)።")

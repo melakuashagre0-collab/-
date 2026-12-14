@@ -14,6 +14,7 @@ import com.example.util.UiPerformanceUtils
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -907,7 +908,16 @@ class ExampleRobolectricTest {
       )
     }
     composeRule.onNodeWithTag("home_update_available_banner").assertExists()
-    composeRule.onNodeWithTag("menu_app_update").performScrollTo().performClick()
+    composeRule.onNodeWithTag("menu_student_results").performScrollTo()
+    composeRule.onNodeWithTag("menu_app_update").performScrollTo()
+    val resultsBounds = composeRule.onNodeWithTag("menu_student_results").getBoundsInRoot()
+    val updateBounds = composeRule.onNodeWithTag("menu_app_update").getBoundsInRoot()
+    val resultsHeight = (resultsBounds.bottom - resultsBounds.top).value
+    val updateHeight = (updateBounds.bottom - updateBounds.top).value
+    assertEquals(resultsBounds.top.value, updateBounds.top.value, 1f)
+    assertTrue("Expected Student Results and Update App side-by-side", resultsBounds.right < updateBounds.left)
+    assertEquals(resultsHeight, updateHeight, 1f)
+    composeRule.onNodeWithTag("menu_app_update").performClick()
     assertTrue(checkClicked)
     composeRule.onNodeWithTag("app_update_dialog").assertExists()
     composeRule.onNodeWithTag("update_progress_percent").assertTextEquals("47%")

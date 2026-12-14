@@ -9,11 +9,13 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -503,12 +505,32 @@ fun HomeScreen(
                     )
                 }
 
-                StudentResultsWideCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    appLanguage = appLanguage,
-                    isDark = isDark,
-                    onClick = onNavigateToResults
-                )
+                // Compact Side-by-Side Row: Student Results + In-App Update
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StudentResultsWideCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        appLanguage = appLanguage,
+                        isDark = isDark,
+                        onClick = onNavigateToResults
+                    )
+
+                    AppUpdateWideCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        updateState = appUpdateState,
+                        appLanguage = appLanguage,
+                        isDark = isDark,
+                        onClick = onCheckAppUpdate
+                    )
+                }
 
                 AdminPortalWideCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -522,14 +544,6 @@ fun HomeScreen(
                     testTag = "menu_admin",
                     isDark = isDark,
                     onClick = onNavigateToAdmin
-                )
-
-                AppUpdateWideCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    updateState = appUpdateState,
-                    appLanguage = appLanguage,
-                    isDark = isDark,
-                    onClick = onCheckAppUpdate
                 )
             }
         }
@@ -1155,71 +1169,65 @@ fun StudentResultsWideCard(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .defaultMinSize(minHeight = 48.dp)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .background(accentColor, RoundedCornerShape(10.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                    .size(30.dp)
+                    .background(accentColor, RoundedCornerShape(9.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(9.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Assessment,
                     contentDescription = appLanguage.pick("የተማሪ ውጤት", "Student Results"),
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
 
-            Row(
+            Column(
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = appLanguage.pick("📊 የተማሪ ውጤት እይ", "📊 Student Results"),
+                    text = appLanguage.pick("የተማሪ ውጤት", "Student Results"),
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    overflow = TextOverflow.Ellipsis
                 )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = accentColor.copy(alpha = 0.14f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        accentColor.copy(alpha = 0.35f)
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = appLanguage.pick("በኮድ ብቻ", "Code Lookup"),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                    )
-                }
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = accentColor.copy(alpha = 0.14f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
-                modifier = Modifier.size(26.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = accentColor.copy(alpha = 0.14f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            accentColor.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        Text(
+                            text = appLanguage.pick("በኮድ እይ", "By Code"),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = null,
                         tint = accentColor,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(12.dp)
                     )
                 }
             }
@@ -1393,17 +1401,17 @@ fun AppUpdateWideCard(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .defaultMinSize(minHeight = 48.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
-                    .background(accentColor, RoundedCornerShape(8.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
+                    .size(30.dp)
+                    .background(accentColor, RoundedCornerShape(9.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(9.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1414,50 +1422,45 @@ fun AppUpdateWideCard(
                 )
             }
 
-            Row(
+            Column(
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = appLanguage.pick("አፑን አፕዴት አድርግ", "Update App"),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.5.sp,
+                    text = appLanguage.pick("አፑን አፕዴት", "Update App"),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    overflow = TextOverflow.Ellipsis
                 )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = accentColor.copy(alpha = 0.14f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        accentColor.copy(alpha = 0.35f)
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = tagText,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                    )
-                }
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = accentColor.copy(alpha = 0.14f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
-                modifier = Modifier.size(24.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = accentColor.copy(alpha = 0.14f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            accentColor.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        Text(
+                            text = tagText,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = null,
                         tint = accentColor,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(12.dp)
                     )
                 }
             }
