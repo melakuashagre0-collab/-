@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AssignmentInd
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -50,8 +51,10 @@ import com.example.ui.theme.SchoolPrimary
 @Composable
 fun AdminPortalChooserScreen(
     loggedInTeacherClass: String? = null,
+    loggedInSubjectTeacherName: String? = null,
     onChooseSchoolAdmin: () -> Unit,
     onChooseHomeroomTeacher: () -> Unit,
+    onChooseSubjectTeacher: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -117,23 +120,38 @@ fun AdminPortalChooserScreen(
             badge = activeTeacherLabel ?: lang.pick("9ኛ – 12ኛ ክፍል", "Grades 9 – 12"),
             title = lang.pick("👩‍🏫 ለመምህራን / ስም ጠሪ (Homeroom)", "👩‍🏫 Homeroom Teachers"),
             subtitle = lang.pick(
-                "የየክፍሉ ስም ጠሪ መምህር በክፍሉ ኮድ ገብቶ የተማሪዎችን ውጤት (ድምር፣ አማካኝ፣ ደረጃ፣ አልፏል/አላለፈም እና ኮድ) የሚለቅበት",
-                "Select Grade & Section with teacher code to enter, publish, unpublish, or clear student results"
+                "የየክፍሉ ስም ጠሪ መምህር በክፍሉ ኮድ ገብቶ ለተማሪዎች ውጤት የሚለቅበት እና ለአስተዳዳሪው ማጠቃለያ የሚልክበት",
+                "Enter student results for students AND submit multi-subject class summary to School Admin archive"
             ),
             isDark = isDark,
             testTag = "portal_choice_teacher",
             onClick = onChooseHomeroomTeacher
         )
 
-        // Option 2: School Administration (ለትምህርት ቤቱ አስተዳደር)
+        // Option 2: Subject Teachers Grade Entry (ለመምህራን ውጤት ማስገቢያ)
+        PortalChoiceCard(
+            icon = Icons.Default.EditNote,
+            accentColor = Color(0xFF0284C7),
+            badge = loggedInSubjectTeacherName ?: lang.pick("የትምህርት ዓይነት መምህራን", "Subject Teachers"),
+            title = lang.pick("📝 ለመምህራን ውጤት ማስገቢያ", "📝 Subject Teachers Grade Entry"),
+            subtitle = lang.pick(
+                "የየትምህርት ዓይነቱ መምህራን በግል ኮዳቸው ገብተው የ40%፣ 60% እና 100% ውጤት ለት/ቤት አስተዳዳሪ በቋሚነት የሚልኩበት",
+                "Subject teachers sign in with personal code to enter 40%/60%/100% grades permanently to School Admin"
+            ),
+            isDark = isDark,
+            testTag = "portal_choice_subject_teacher",
+            onClick = onChooseSubjectTeacher
+        )
+
+        // Option 3: School Administration (ለትምህርት ቤቱ አስተዳደር)
         PortalChoiceCard(
             icon = Icons.Default.School,
             accentColor = Color(0xFF7C3AED),
             badge = lang.pick("ዋና አስተዳደር", "School Admin"),
             title = lang.pick("🏫 ለትምህርት ቤቱ አስተዳደር", "🏫 School Administration"),
             subtitle = lang.pick(
-                "ማስታወቂያ (ጽሁፍ/ፎቶ/ድምፅ)፣ የተማሪዎች ዝርዝር፣ PDF መጽሐፍት፣ ጠቃሚ ሊንኮች እና የትምህርት ቤት ህጎች መቆጣጠሪያ",
-                "Manage announcements, student directory, PDF textbooks, useful links, school rules, and teacher codes"
+                "የተማሪዎች ቋሚ ውጤት መዝገብ (2019–2030)፣ የመምህራን ኮድ፣ ማስታወቂያ፣ መጽሐፍት እና የትምህርት ቤት ህጎች መቆጣጠሪያ",
+                "Manage permanent student grade archive (2019–2030), teacher codes, announcements, textbooks, and rules"
             ),
             isDark = isDark,
             testTag = "portal_choice_school",

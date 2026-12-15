@@ -1536,6 +1536,498 @@ class ExampleRobolectricTest {
       composeRule.onNodeWithTag(tag).assertExists()
     }
   }
+
+  @Test
+  fun `verify MIGRATION_12_13 preserves existing tables and AcademicArchiveHelper math works accurately`() {
+    // 1. AcademicArchiveHelper years (2019-2030) and calculations (40% = 5+5+10+10+10, 100% = 40%+60%)
+    assertEquals((2019..2030).map { it.toString() }, com.example.data.local.AcademicArchiveHelper.ACADEMIC_YEARS)
+    assertEquals("36", com.example.data.local.AcademicArchiveHelper.calculateContinuous40("4", "5", "9", "8", "10"))
+    assertEquals("34.5", com.example.data.local.AcademicArchiveHelper.calculateContinuous40("3.5", "4", "9", "9", "9"))
+    assertEquals("88", com.example.data.local.AcademicArchiveHelper.calculateTotal100("36", "52"))
+
+    val rawSubRow = com.example.data.local.SubjectStudentRow(
+      rowNo = 1,
+      studentName = "አበበ በቀለ",
+      sex = "M",
+      age = "16",
+      test1 = "5",
+      test2 = "4",
+      groupAssign = "9",
+      test3 = "8",
+      test4 = "9",
+      final60 = "55"
+    )
+    val calcSubRow = com.example.data.local.AcademicArchiveHelper.recalculateSubjectRow(rawSubRow)
+    assertEquals("35", calcSubRow.total40)
+    assertEquals("90", calcSubRow.total100)
+
+    // 70+ rows JSON round-trip check
+    val rows70 = (1..70).map { idx ->
+      calcSubRow.copy(rowNo = idx, studentName = "Student $idx")
+    }
+    val json70 = com.example.data.local.AcademicArchiveHelper.serializeSubjectRows(rows70)
+    val parsed70 = com.example.data.local.AcademicArchiveHelper.deserializeSubjectRows(json70)
+    assertEquals(70, parsed70.size)
+    assertEquals("Student 70", parsed70.last().studentName)
+    assertEquals("90", parsed70.last().total100)
+
+    // Homeroom summary total, average, and tie-aware ranking
+    val subjects = listOf("Physics", "Maths", "Chemistry", "Biology", "English", "Amharic", "History", "Geography")
+    val hrRows = com.example.data.local.AcademicArchiveHelper.recomputeHomeroomRanks(
+      listOf(
+        com.example.data.local.HomeroomArchiveRow(
+          rowNo = 1,
+          studentName = "Sara",
+          scores = subjects.associateWith { "90" }
+        ),
+        com.example.data.local.HomeroomArchiveRow(
+          rowNo = 2,
+          studentName = "Dawit",
+          scores = subjects.associateWith { "80" }
+        ),
+        com.example.data.local.HomeroomArchiveRow(
+          rowNo = 3,
+          studentName = "Hanna",
+          scores = subjects.associateWith { "90" }
+        )
+      ).map { com.example.data.local.AcademicArchiveHelper.recalculateHomeroomRow(it, subjects) }
+    )
+    val sara = hrRows.first { it.studentName == "Sara" }
+    val hanna = hrRows.first { it.studentName == "Hanna" }
+    val dawit = hrRows.first { it.studentName == "Dawit" }
+    assertEquals("720", sara.totalScore)
+    assertEquals("90", sara.averageScore)
+    assertEquals("1", sara.rank)
+    assertEquals("1", hanna.rank)
+    assertEquals("3", dawit.rank)
+
+    // 2. MIGRATION_12_13 preserves pre-existing data and creates new archive tables
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val dbName = "mig_12_13_test.db"
+    app.deleteDatabase(dbName)
+    val sqliteDb = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(app.getDatabasePath(dbName), null)
+    try {
+      sqliteDb.execSQL(
+        "CREATE TABLE IF NOT EXISTS students (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, grade TEXT NOT NULL, section TEXT NOT NULL, createdAt INTEGER NOT NULL)"
+      )
+      sqliteDb.execSQL(
+        "INSERT INTO students (id, name, grade, section, createdAt) VALUES ('st-keep', 'ቀለመወርቅ', '9', 'A', 1000)"
+      )
+      val supportDb = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+        androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(app)
+          .name(dbName)
+          .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(13) {
+            override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {}
+            override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+          })
+          .build()
+      ).writableDatabase
+
+      SchoolDatabase.MIGRATION_12_13.migrate(supportDb)
+
+      supportDb.query("SELECT id, name FROM students WHERE id = 'st-keep'").use { c ->
+        assertTrue(c.moveToFirst())
+        assertEquals("ቀለመወርቅ", c.getString(1))
+      }
+      supportDb.execSQL(
+        "INSERT INTO subject_teachers (id, teacherName, accessCode, updatedAt) VALUES ('t1', 'መምህር አበበ', 'TCH101', 1000)"
+      )
+      supportDb.execSQL(
+        "INSERT INTO subject_grade_sheets (id, academicYear, grade, section, subjectName, teacherId, teacherName, teacherCode, rowsJson, isPublished, isLocked, updatedAt) VALUES ('sub_2019_9_A_physics_t1', '2019', '9', 'A', 'Physics', 't1', 'መምህር አበበ', 'TCH101', '[]', 1, 1, 1000)"
+      )
+      supportDb.execSQL(
+        "INSERT INTO homeroom_archive_sheets (id, academicYear, grade, section, subjectsJson, rowsJson, isPublished, isLocked, updatedAt) VALUES ('hr_2019_9_A', '2019', '9', 'A', '[\"Physics\"]', '[]', 1, 1, 1000)"
+      )
+      supportDb.query("SELECT teacherName, subjectName FROM subject_grade_sheets WHERE academicYear = '2019'").use { c ->
+        assertTrue(c.moveToFirst())
+        assertEquals("መምህር አበበ", c.getString(0))
+        assertEquals("Physics", c.getString(1))
+      }
+      supportDb.close()
+    } finally {
+      sqliteDb.close()
+      app.deleteDatabase(dbName)
+    }
+  }
+
+  @Test
+  fun `verify SubjectTeacher auth, multi-subject publish locking, homeroom archive, student deletion isolation, and Admin-only delete`() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val activeNet = cm.activeNetwork ?: org.robolectric.shadows.ShadowNetwork.newInstance(104).also {
+      Shadows.shadowOf(cm).setDefaultNetworkActive(true)
+    }
+    val netCaps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+    Shadows.shadowOf(netCaps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    Shadows.shadowOf(cm).setNetworkCapabilities(activeNet, netCaps)
+
+    val server = MockSupabasePostgrestServer()
+    server.start()
+    com.example.data.remote.SupabaseSyncService.baseUrlOverride = server.baseUrl
+
+    val db = SchoolDatabase.getInstance(app)
+    val dao = db.schoolDao()
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    try {
+      dao.deleteAllSubjectTeachers()
+      dao.deleteAllPublishedSubjectSheets()
+      dao.deleteAllPublishedHomeroomSheets()
+      dao.getAllSubjectGradeSheetsDirect().forEach { dao.deleteSubjectGradeSheetById(it.id) }
+      dao.getAllHomeroomArchiveSheetsDirect().forEach { dao.deleteHomeroomArchiveSheetById(it.id) }
+
+      val vm = com.example.ui.SchoolViewModel(app).also { vmStore.put("vm", it) }
+
+      // 1. Admin adds two subject teachers (Physics & Maths) and pushes to Supabase
+      var savedT1 = false
+      var savedT2 = false
+      vm.saveSubjectTeacher(null, "መምህር በላይነህ", "PHY101") { savedT1 = true }
+      waitUntilCondition { savedT1 }
+      vm.saveSubjectTeacher(null, "መምህር ሄኖክ", "MTH102") { savedT2 = true }
+      waitUntilCondition { savedT2 }
+
+      val allTeachers = dao.getAllSubjectTeachersDirect()
+      assertEquals(2, allTeachers.size)
+      allTeachers.forEach { teacher ->
+        assertTrue(server.hasAnnouncementId("sub_teacher_${teacher.id}"))
+      }
+
+      // 2. Subject Teacher verifies secret code -> matched teacher preview displays exact name
+      vm.lookupSubjectTeacherByCode("phy101")
+      waitUntilCondition { vm.matchedSubjectTeacherPreview.value != null }
+      val t1 = vm.matchedSubjectTeacherPreview.value!!
+      assertEquals("መምህር በላይነህ", t1.teacherName)
+      vm.confirmEnterSubjectTeacher(t1)
+      assertEquals("መምህር በላይነህ", vm.loggedInSubjectTeacher.value?.teacherName)
+
+      val t2 = allTeachers.first { it.accessCode == "MTH102" }
+
+      // 3. Both Physics and Maths teachers publish 2019 Grade 9-A sheets independently
+      var pub1 = false
+      vm.publishSubjectGradeSheet(
+        academicYear = "2019",
+        grade = "9",
+        section = "A",
+        subjectName = "Physics",
+        teacher = t1,
+        rows = listOf(
+          com.example.data.local.SubjectStudentRow(
+            rowNo = 1,
+            studentName = "አበበ ከበደ",
+            sex = "M",
+            age = "16",
+            test1 = "5",
+            test2 = "5",
+            groupAssign = "10",
+            test3 = "9",
+            test4 = "9",
+            final60 = "54"
+          )
+        )
+      ) { pub1 = true }
+      waitUntilCondition { pub1 }
+
+      var pub2 = false
+      vm.publishSubjectGradeSheet(
+        academicYear = "2019",
+        grade = "9",
+        section = "A",
+        subjectName = "Mathematics",
+        teacher = t2,
+        rows = listOf(
+          com.example.data.local.SubjectStudentRow(
+            rowNo = 1,
+            studentName = "አበበ ከበደ",
+            sex = "M",
+            age = "16",
+            test1 = "4",
+            test2 = "5",
+            groupAssign = "8",
+            test3 = "9",
+            test4 = "10",
+            final60 = "50"
+          )
+        )
+      ) { pub2 = true }
+      waitUntilCondition { pub2 }
+
+      val archived2019Subjects = dao.getAllSubjectGradeSheetsDirect()
+      assertEquals(2, archived2019Subjects.size)
+      val physicsSheet = archived2019Subjects.first { it.subjectName == "Physics" }
+      val mathSheet = archived2019Subjects.first { it.subjectName == "Mathematics" }
+      assertEquals("መምህር በላይነህ", physicsSheet.teacherName)
+      assertEquals("መምህር ሄኖክ", mathSheet.teacherName)
+      assertTrue(physicsSheet.isLocked && mathSheet.isLocked)
+      val parsedPhyRows = com.example.data.local.AcademicArchiveHelper.deserializeSubjectRows(physicsSheet.rowsJson)
+      assertEquals("38", parsedPhyRows.first().total40)
+      assertEquals("92", parsedPhyRows.first().total100)
+
+      // Teacher CANNOT overwrite locked sheet after publish
+      var draftAfterLockSaved: Boolean? = null
+      vm.saveSubjectGradeSheetDraft(
+        academicYear = "2019",
+        grade = "9",
+        section = "A",
+        subjectName = "Physics",
+        teacher = t1,
+        rows = listOf(com.example.data.local.SubjectStudentRow(rowNo = 1, studentName = "Hacked", sex = "M", age = "16"))
+      ) { ok -> draftAfterLockSaved = ok }
+      waitUntilCondition { draftAfterLockSaved != null }
+      assertEquals(false, draftAfterLockSaved)
+
+      // 4. Homeroom Teacher publishes multi-subject summary for 2019 Grade 9-A
+      var hrPub = false
+      val hrSubjects = listOf("Physics", "Mathematics", "Chemistry", "Biology", "English", "Amharic", "History", "Geography")
+      vm.publishHomeroomArchiveSheet(
+        academicYear = "2019",
+        grade = "9",
+        section = "A",
+        subjects = hrSubjects,
+        rows = listOf(
+          com.example.data.local.HomeroomArchiveRow(
+            rowNo = 1,
+            studentName = "አበበ ከበደ",
+            scores = hrSubjects.associateWith { "90" }
+          )
+        )
+      ) { hrPub = true }
+      waitUntilCondition { hrPub }
+      val hrSaved = dao.getHomeroomArchiveSheetDirect("2019", "9", "A")!!
+      assertTrue(hrSaved.isLocked && hrSaved.isPublished)
+
+      // Announcements feed for students remains completely clean (0 archive rows leaked)
+      assertEquals(0, com.example.data.remote.SupabaseSyncService.fetchRemoteAnnouncements().size)
+
+      // 5. Deleting ALL students next academic year does NOT delete 2019 archives!
+      dao.deleteAllStudents()
+      assertEquals(0, dao.getStudentCountDirect())
+      assertEquals(2, dao.getAllSubjectGradeSheetsDirect().size)
+      assertEquals(1, dao.getAllHomeroomArchiveSheetsDirect().size)
+
+      // 6. Sync across a fresh wipe restores Subject Teachers & both 2019 Archives from Supabase
+      dao.deleteAllSubjectTeachers()
+      dao.deleteAllPublishedSubjectSheets()
+      dao.deleteAllPublishedHomeroomSheets()
+      val syncRes = com.example.data.remote.SupabaseSyncService.syncWithRemote(dao, app, syncStudents = false)
+      assertTrue(syncRes.success)
+      assertEquals(2, dao.getAllSubjectTeachersDirect().size)
+      assertEquals(2, dao.getAllSubjectGradeSheetsDirect().size)
+      assertEquals(1, dao.getAllHomeroomArchiveSheetsDirect().size)
+
+      // 7. Non-admin CANNOT delete archived sheets; Admin CAN delete them
+      vm.adminDeleteSubjectArchiveSheet(physicsSheet)
+      kotlinx.coroutines.delay(80L)
+      assertEquals(2, dao.getAllSubjectGradeSheetsDirect().size)
+
+      assertTrue(vm.login("wag@siyum", "wag@123"))
+      vm.adminDeleteSubjectArchiveSheet(physicsSheet)
+      waitUntilCondition {
+        kotlinx.coroutines.runBlocking { dao.getAllSubjectGradeSheetsDirect().size == 1 }
+      }
+      assertEquals("Mathematics", dao.getAllSubjectGradeSheetsDirect().first().subjectName)
+    } finally {
+      vmStore.clear()
+      dao.deleteAllSubjectTeachers()
+      dao.deleteAllPublishedSubjectSheets()
+      dao.deleteAllPublishedHomeroomSheets()
+      dao.getAllSubjectGradeSheetsDirect().forEach { dao.deleteSubjectGradeSheetById(it.id) }
+      dao.getAllHomeroomArchiveSheetsDirect().forEach { dao.deleteHomeroomArchiveSheetById(it.id) }
+      com.example.data.remote.SupabaseSyncService.baseUrlOverride = null
+      server.stop()
+    }
+  }
+
+  @Test
+  fun `verify Compose UI for 3-option PortalChooser, SubjectTeacherAuth, SubjectTeacherDashboard, Homeroom Mode2, and Admin Archive`() {
+    val step = androidx.compose.runtime.mutableIntStateOf(0)
+    var choseSubjectPortal = false
+    var verifiedCode = ""
+    var confirmedTeacherName = ""
+    var publishedSubject = ""
+    var clickedAddSubjectCount = 0
+
+    val teacher = com.example.data.model.SubjectTeacherEntity(
+      id = "t-ui-1",
+      teacherName = "መምህር ዳዊት ተስፋዬ",
+      accessCode = "TCH201"
+    )
+    val samplePhySheet = com.example.data.model.SubjectGradeSheetEntity(
+      id = "sub_2019_9_A_physics_t-ui-1",
+      academicYear = "2019",
+      grade = "9",
+      section = "A",
+      subjectName = "Physics",
+      teacherId = "t-ui-1",
+      teacherName = "መምህር ዳዊት ተስፋዬ",
+      teacherCode = "TCH201",
+      rowsJson = com.example.data.local.AcademicArchiveHelper.serializeSubjectRows(
+        listOf(
+          com.example.data.local.SubjectStudentRow(
+            rowNo = 1,
+            studentName = "ሀና ግርማ",
+            sex = "F",
+            age = "16",
+            test1 = "5",
+            test2 = "5",
+            groupAssign = "9",
+            test3 = "8",
+            test4 = "9",
+            total40 = "36",
+            final60 = "52",
+            total100 = "88"
+          )
+        )
+      ),
+      isPublished = true,
+      isLocked = true
+    )
+    val dummyStudents = kotlinx.coroutines.flow.MutableStateFlow(emptyList<com.example.data.model.StudentEntity>())
+
+    composeRule.setContent {
+      when (step.intValue) {
+        0 -> com.example.ui.screens.AdminPortalChooserScreen(
+          onChooseSchoolAdmin = {},
+          onChooseHomeroomTeacher = {},
+          onChooseSubjectTeacher = { choseSubjectPortal = true },
+          onBack = {}
+        )
+        1 -> com.example.ui.screens.SubjectTeacherAuthScreen(
+          matchedTeacher = teacher,
+          onLookupByCode = { verifiedCode = it },
+          onClearMatchedTeacher = {},
+          onConfirmEnter = { confirmedTeacherName = it.teacherName },
+          onBack = {}
+        )
+        2 -> com.example.ui.screens.SubjectTeacherDashboardScreen(
+          teacher = teacher,
+          teacherSheets = emptyList(),
+          onSaveDraft = { _, _, _, _, _ -> },
+          onPublishSheet = { _, _, _, sub, _, _ -> publishedSubject = sub },
+          onLogout = {},
+          onBack = {}
+        )
+        3 -> com.example.ui.screens.TeacherResultsScreen(
+          grade = "9",
+          section = "A",
+          classStudents = emptyList(),
+          sectionResults = emptyList(),
+          onGenerateNextCode = { "9A-01" },
+          onAddOrUpdateResult = { _, _, _, _, _, _, _, _ -> },
+          onDeleteSingleRow = {},
+          onPublishSection = {},
+          onUnpublishSection = {},
+          onDeleteAllFromServer = {},
+          onChangeTeacherCode = { _, _ -> },
+          onLogoutTeacher = {},
+          onBack = {}
+        )
+        else -> com.example.ui.screens.AdminDashboardScreen(
+          studentsFlow = dummyStudents,
+          studentCount = 0,
+          announcements = emptyList(),
+          rules = emptyList(),
+          textbooks = emptyList(),
+          adminCredentials = null,
+          subjectTeachers = listOf(teacher),
+          subjectArchiveSheets = listOf(samplePhySheet),
+          homeroomArchiveSheets = emptyList(),
+          onAddStudent = { _, _, _, _ -> },
+          onUpdateStudent = { _, _, _, _ -> },
+          onDeleteStudent = {},
+          onAddAnnouncement = { _, _, _, _, _, _, _, _, _ -> },
+          onUpdateAnnouncement = { _, _, _, _, _, _ -> },
+          onDeleteAnnouncement = {},
+          onAddRule = { _, _, _ -> },
+          onUpdateRule = { _, _, _, _ -> },
+          onDeleteRule = {},
+          onUploadTextbook = { _, _, _, _, _ -> },
+          onDeleteTextbook = { _, _ -> },
+          onChangeCredentials = { _, _ -> },
+          onRestoreDefaultCredentials = {},
+          onRefreshData = {},
+          onUploadAllToCloud = {},
+          onTestNotification = {},
+          onLogout = {},
+          onBack = {}
+        )
+      }
+    }
+
+    // Step 0: 3-card AdminPortalChooser
+    composeRule.onNodeWithTag("portal_choice_teacher").performScrollTo().assertExists()
+    composeRule.onNodeWithTag("portal_choice_subject_teacher").performScrollTo().assertExists().performClick()
+    composeRule.onNodeWithTag("portal_choice_school").performScrollTo().assertExists()
+    assertTrue(choseSubjectPortal)
+
+    // Step 1: SubjectTeacherAuth displays matched name & confirm button
+    step.intValue = 1
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("subject_teacher_matched_name").assertExists()
+    composeRule.onNodeWithText("መምህር ዳዊት ተስፋዬ").assertExists()
+    composeRule.onNodeWithTag("subject_teacher_code_input").performScrollTo().performTextInput("TCH201")
+    composeRule.onNodeWithTag("subject_teacher_verify_btn").performScrollTo().performClick()
+    assertEquals("TCH201", verifiedCode)
+    composeRule.onNodeWithTag("subject_teacher_confirm_enter_btn").performScrollTo().performClick()
+    assertEquals("መምህር ዳዊት ተስፋዬ", confirmedTeacherName)
+
+    // Step 2: SubjectTeacherDashboard step-by-step flow: Year (2019..2030) -> Grade -> Section -> Subject -> Spreadsheet & Publish
+    step.intValue = 2
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_step_1_year_card").assertExists()
+    composeRule.onNodeWithTag("sub_year_chip_2030").performScrollTo().assertExists()
+    composeRule.onNodeWithTag("sub_year_chip_2019").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_step_2_grade_card").assertExists()
+    composeRule.onNodeWithTag("sub_grade_chip_9").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_step_3_section_card").assertExists()
+    composeRule.onNodeWithTag("sub_section_chip_A").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_step_4_subject_card").assertExists()
+    composeRule.onNodeWithTag("sub_subject_chip_Chemistry").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_step_5_sheet_container").assertExists()
+    composeRule.onNodeWithTag("subject_teacher_dashboard_screen").performScrollToNode(hasTestTag("sub_fill_70_rows_btn"))
+    composeRule.onNodeWithTag("sub_fill_70_rows_btn").performScrollTo().assertExists().performClick()
+    composeRule.onNodeWithTag("subject_teacher_dashboard_screen").performScrollToNode(hasTestTag("sub_publish_btn"))
+    composeRule.onNodeWithTag("sub_publish_btn").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_confirm_publish_dialog_btn").performClick()
+    composeRule.waitForIdle()
+    assertEquals("Chemistry", publishedSubject)
+
+    // Step 3: Homeroom Teacher Mode 2 (Admin Summary + Add Subject)
+    step.intValue = 3
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("teacher_mode_admin_archive_tab").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("teacher_results_screen").performScrollToNode(hasTestTag("hr_add_subject_btn"))
+    composeRule.onNodeWithTag("hr_add_subject_btn").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hr_custom_subject_input").performTextInput("Civics")
+    composeRule.onNodeWithTag("hr_confirm_add_subject_btn").performClick()
+    composeRule.onNodeWithText("Civics").performScrollTo().assertExists()
+
+    // Step 4: AdminDashboard Academic Archive step-by-step: Year (2019..2030) -> Grade -> Section -> Teacher Name + Subject
+    step.intValue = 4
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("admin_dashboard_screen").performScrollToNode(hasTestTag("admin_action_academic_archive"))
+    composeRule.onNodeWithTag("admin_action_academic_archive").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("admin_dashboard_screen").performScrollToNode(hasTestTag("archive_step_1_year_card"))
+    composeRule.onNodeWithTag("archive_year_chip_2030").performScrollTo().assertExists()
+    composeRule.onNodeWithTag("archive_year_chip_2019").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_step_2_grade_card").assertExists()
+    composeRule.onNodeWithTag("archive_grade_chip_9").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_step_3_section_card").assertExists()
+    composeRule.onNodeWithTag("archive_section_chip_A").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_step_4_files_container").assertExists()
+    composeRule.onNodeWithTag("admin_dashboard_screen").performScrollToNode(hasTestTag("archive_subject_card_Physics"))
+    composeRule.onNodeWithTag("archive_subject_card_Physics").assertExists()
+    composeRule.onNodeWithText("👨‍🏫 መምህር፦ መምህር ዳዊት ተስፋዬ (TCH201) • 1 ተማሪዎች").assertExists()
+  }
 }
 
 private class MockSupabasePostgrestServer {

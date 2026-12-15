@@ -4,14 +4,20 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AcademicArchiveHelper
+import com.example.data.local.HomeroomArchiveRow
 import com.example.data.local.SchoolDatabase
+import com.example.data.local.SubjectStudentRow
 import com.example.data.local.TeacherAuthHelper
 import com.example.data.model.AdminUserEntity
 import com.example.data.model.AnnouncementEntity
+import com.example.data.model.HomeroomArchiveSheetEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.StudentNoteEntity
 import com.example.data.model.StudentResultEntity
+import com.example.data.model.SubjectGradeSheetEntity
+import com.example.data.model.SubjectTeacherEntity
 import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.data.model.UsefulLinkEntity
@@ -63,6 +69,12 @@ sealed class Screen {
     data object AdminDashboard : Screen()
     data object TeacherSelectClass : Screen()
     data class TeacherResultsDashboard(val grade: String, val section: String) : Screen()
+    data object SubjectTeacherAuth : Screen()
+    data class SubjectTeacherDashboard(
+        val teacherId: String,
+        val teacherName: String,
+        val teacherCode: String
+    ) : Screen()
     data object BooksGrades : Screen()
     data class BooksList(val grade: String) : Screen()
     data class PdfReader(
@@ -149,6 +161,18 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isResultsCloudBusy = MutableStateFlow(false)
     val isResultsCloudBusy: StateFlow<Boolean> = _isResultsCloudBusy.asStateFlow()
+
+    private val _loggedInSubjectTeacher = MutableStateFlow<SubjectTeacherEntity?>(null)
+    val loggedInSubjectTeacher: StateFlow<SubjectTeacherEntity?> = _loggedInSubjectTeacher.asStateFlow()
+
+    private val _matchedSubjectTeacherPreview = MutableStateFlow<SubjectTeacherEntity?>(null)
+    val matchedSubjectTeacherPreview: StateFlow<SubjectTeacherEntity?> = _matchedSubjectTeacherPreview.asStateFlow()
+
+    private val _isSubjectTeacherAuthBusy = MutableStateFlow(false)
+    val isSubjectTeacherAuthBusy: StateFlow<Boolean> = _isSubjectTeacherAuthBusy.asStateFlow()
+
+    private val _isArchiveCloudBusy = MutableStateFlow(false)
+    val isArchiveCloudBusy: StateFlow<Boolean> = _isArchiveCloudBusy.asStateFlow()
 
     private val _studentResultLookupState = MutableStateFlow<StudentResultLookupState>(StudentResultLookupState.Idle)
     val studentResultLookupState: StateFlow<StudentResultLookupState> = _studentResultLookupState.asStateFlow()
@@ -304,6 +328,21 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     val allTeacherSectionCodes: StateFlow<List<TeacherSectionCodeEntity>> = dao.getAllTeacherSectionCodesFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allSubjectTeachers: StateFlow<List<SubjectTeacherEntity>> = dao.getAllSubjectTeachersFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allSubjectGradeSheets: StateFlow<List<SubjectGradeSheetEntity>> = dao.getAllSubjectGradeSheetsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allHomeroomArchiveSheets: StateFlow<List<HomeroomArchiveSheetEntity>> = dao.getAllHomeroomArchiveSheetsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun subjectGradeSheetsForTeacherFlow(teacherId: String, teacherCode: String): Flow<List<SubjectGradeSheetEntity>> =
+        dao.getSubjectGradeSheetsForTeacherFlow(teacherId, teacherCode)
+
+    fun homeroomArchiveSheetsForSectionFlow(grade: String, section: String): Flow<List<HomeroomArchiveSheetEntity>> =
+        dao.getHomeroomArchiveSheetsForSectionFlow(grade.trim(), section.trim().uppercase())
 
     fun resultsForSectionFlow(grade: String, section: String): Flow<List<StudentResultEntity>> =
         dao.getResultsForSectionFlow(grade.trim(), section.trim().uppercase())
@@ -549,6 +588,18 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     Screen.TeacherSelectClass
                 }
             }
+            is Screen.SubjectTeacherDashboard -> {
+                val activeTeacher = _loggedInSubjectTeacher.value
+                _currentScreen.value = if (activeTeacher != null) {
+                    Screen.SubjectTeacherDashboard(
+                        teacherId = activeTeacher.id,
+                        teacherName = activeTeacher.teacherName,
+                        teacherCode = activeTeacher.accessCode
+                    )
+                } else {
+                    Screen.SubjectTeacherAuth
+                }
+            }
             else -> _currentScreen.value = screen
         }
     }
@@ -576,11 +627,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 _currentScreen.value = Screen.Home
                 true
             }
-            is Screen.AdminLogin, is Screen.TeacherSelectClass -> {
+            is Screen.AdminLogin, is Screen.TeacherSelectClass, is Screen.SubjectTeacherAuth -> {
+                _matchedSubjectTeacherPreview.value = null
                 _currentScreen.value = Screen.PortalChooser
                 true
             }
-            is Screen.AdminDashboard, is Screen.TeacherResultsDashboard -> {
+            is Screen.AdminDashboard, is Screen.TeacherResultsDashboard, is Screen.SubjectTeacherDashboard -> {
                 _currentScreen.value = Screen.Home
                 true
             }
@@ -983,6 +1035,440 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // ================= SUBJECT TEACHERS ROSTER, GRADE ENTRY & PERMANENT ARCHIVE =================
+
+    fun saveSubjectTeacher(
+        existingId: String?,
+        teacherName: String,
+        accessCode: String,
+        onDone: () -> Unit = {}
+    ) {
+        val cleanName = teacherName.trim()
+        val cleanCode = AcademicArchiveHelper.normalizeTeacherCode(accessCode)
+        if (cleanName.isEmpty() || cleanCode.length < 3) {
+            emitToast("እባክዎ የመምህሩን ሙሉ ስም እና ቢያንስ 3 ቁምፊ ያለው ኮድ ያስገቡ።")
+            return
+        }
+
+        viewModelScope.launch {
+            val duplicate = withContext(Dispatchers.IO) {
+                dao.getSubjectTeacherByCode(cleanCode)
+            }
+            if (duplicate != null && duplicate.id != existingId) {
+                emitToast("⚠️ ይህ ኮድ ($cleanCode) ለመምህር '${duplicate.teacherName}' ቀድሞ ተሰጥቷል። ሌላ ኮድ ይጠቀሙ!")
+                return@launch
+            }
+
+            val entity = SubjectTeacherEntity(
+                id = existingId ?: UUID.randomUUID().toString(),
+                teacherName = cleanName,
+                accessCode = cleanCode,
+                updatedAt = System.currentTimeMillis()
+            )
+            withContext(Dispatchers.IO) {
+                dao.insertSubjectTeacher(entity)
+            }
+            val synced = SupabaseSyncService.pushSubjectTeacher(entity)
+            emitToast(
+                if (synced) "✅ መምህር $cleanName ($cleanCode) ተመዝግቦ ወደ ሰርቨር ተልኳል!"
+                else "✅ መምህር $cleanName ($cleanCode) በስልክ ተቀምጧል (ኢንተርኔት ሲኖር ይመሳሰላል)።"
+            )
+            onDone()
+        }
+    }
+
+    fun deleteSubjectTeacher(teacher: SubjectTeacherEntity) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.deleteSubjectTeacherById(teacher.id)
+            }
+            val remoteOk = SupabaseSyncService.deleteRemoteSubjectTeacher(teacher.id)
+            emitToast(
+                if (remoteOk) "🗑️ መምህር '${teacher.teacherName}' ተሰርዟል።"
+                else "🗑️ '${teacher.teacherName}' ከስልክ ተሰርዟል።"
+            )
+        }
+    }
+
+    fun clearSubjectTeacherPreview() {
+        _matchedSubjectTeacherPreview.value = null
+    }
+
+    fun lookupSubjectTeacherByCode(enteredCode: String) {
+        val cleanCode = AcademicArchiveHelper.normalizeTeacherCode(enteredCode)
+        if (cleanCode.isEmpty()) {
+            emitToast("እባክዎ የተሰጥዎትን የመምህር ኮድ ያስገቡ።")
+            return
+        }
+        if (_isSubjectTeacherAuthBusy.value) return
+        _isSubjectTeacherAuthBusy.value = true
+
+        viewModelScope.launch {
+            try {
+                var matched = withContext(Dispatchers.IO) {
+                    dao.getSubjectTeacherByCode(cleanCode)
+                }
+                if (matched == null && isOnline.value) {
+                    val remoteList = SupabaseSyncService.fetchRemoteSubjectTeachers()
+                    if (remoteList.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            dao.insertSubjectTeachers(remoteList)
+                        }
+                        matched = remoteList.firstOrNull {
+                            AcademicArchiveHelper.normalizeTeacherCode(it.accessCode) == cleanCode
+                        }
+                    }
+                }
+                if (matched != null) {
+                    _matchedSubjectTeacherPreview.value = matched
+                    emitToast("✅ ስምዎ ተገኝቷል፦ ${matched.teacherName} — ከታች 'አረጋግጥና ግባ' ይጫኑ!")
+                } else {
+                    _matchedSubjectTeacherPreview.value = null
+                    emitToast("❌ የገባው ኮድ ($cleanCode) አልተገኘም። ከት/ቤት አስተዳዳሪ ትክክለኛ ኮድ ይጠይቁ።")
+                }
+            } finally {
+                _isSubjectTeacherAuthBusy.value = false
+            }
+        }
+    }
+
+    fun confirmEnterSubjectTeacher(teacher: SubjectTeacherEntity) {
+        _loggedInSubjectTeacher.value = teacher
+        _matchedSubjectTeacherPreview.value = null
+        _currentScreen.value = Screen.SubjectTeacherDashboard(
+            teacherId = teacher.id,
+            teacherName = teacher.teacherName,
+            teacherCode = teacher.accessCode
+        )
+        emitToast("👋 እንኳን ደህና መጡ፣ መምህር ${teacher.teacherName}!")
+        if (isOnline.value) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    SupabaseSyncService.syncWithRemote(dao = dao, context = getApplication(), syncStudents = false)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun logoutSubjectTeacher() {
+        _loggedInSubjectTeacher.value = null
+        _matchedSubjectTeacherPreview.value = null
+        _currentScreen.value = Screen.Home
+        emitToast("ከመምህር ውጤት ማስገቢያ ወጥተዋል።")
+    }
+
+    fun saveSubjectGradeSheetDraft(
+        academicYear: String,
+        grade: String,
+        section: String,
+        subjectName: String,
+        teacher: SubjectTeacherEntity,
+        rows: List<SubjectStudentRow>,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        val cleanYear = academicYear.trim()
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val cleanSubject = subjectName.trim()
+        if (cleanSubject.isEmpty()) {
+            emitToast("እባክዎ የሚያስተምሩትን የትምህርት ዓይነት (Subject) ይምረጡ ወይም ይጻፉ።")
+            onDone(false)
+            return
+        }
+        val nonEmptyRows = rows.filter {
+            it.studentName.isNotBlank() || it.test1.isNotBlank() || it.test2.isNotBlank() ||
+                it.groupAssign.isNotBlank() || it.test3.isNotBlank() || it.test4.isNotBlank() ||
+                it.total40.isNotBlank() || it.final60.isNotBlank()
+        }
+        if (nonEmptyRows.isEmpty()) {
+            emitToast("እባክዎ ቢያንስ የአንድ ተማሪ ስም እና ውጤት ያስገቡ።")
+            onDone(false)
+            return
+        }
+
+        val sheetId = AcademicArchiveHelper.buildSubjectSheetId(
+            academicYear = cleanYear,
+            grade = cleanGrade,
+            section = cleanSection,
+            subjectName = cleanSubject,
+            teacherId = teacher.id
+        )
+
+        viewModelScope.launch {
+            val existing = withContext(Dispatchers.IO) {
+                dao.getSubjectGradeSheetById(sheetId)
+            }
+            if (existing?.isLocked == true) {
+                emitToast("🔒 ይህ የ$cleanYear ዓ.ም ($cleanGrade-$cleanSection $cleanSubject) ውጤት ቀድሞ ተልኳል፤ ማስተካከል አይቻልም።")
+                onDone(false)
+                return@launch
+            }
+            val recalculated = nonEmptyRows.mapIndexed { idx, row ->
+                AcademicArchiveHelper.recalculateSubjectRow(row.copy(rowNo = idx + 1))
+            }
+            val entity = SubjectGradeSheetEntity(
+                id = sheetId,
+                academicYear = cleanYear,
+                grade = cleanGrade,
+                section = cleanSection,
+                subjectName = cleanSubject,
+                teacherId = teacher.id,
+                teacherName = teacher.teacherName,
+                teacherCode = teacher.accessCode,
+                rowsJson = AcademicArchiveHelper.serializeSubjectRows(recalculated),
+                isPublished = false,
+                isLocked = false,
+                updatedAt = System.currentTimeMillis()
+            )
+            withContext(Dispatchers.IO) {
+                dao.insertSubjectGradeSheet(entity)
+            }
+            emitToast("💾 ረቂቁ ($cleanSubject - $cleanGrade$cleanSection) በስልክ ተቀምጧል። ሲጨርሱ Publish ይጫኑ!")
+            onDone(true)
+        }
+    }
+
+    fun publishSubjectGradeSheet(
+        academicYear: String,
+        grade: String,
+        section: String,
+        subjectName: String,
+        teacher: SubjectTeacherEntity,
+        rows: List<SubjectStudentRow>,
+        onPublished: () -> Unit = {}
+    ) {
+        if (_isArchiveCloudBusy.value) return
+        val cleanYear = academicYear.trim()
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val cleanSubject = subjectName.trim()
+        if (cleanYear.isEmpty() || cleanGrade.isEmpty() || cleanSection.isEmpty() || cleanSubject.isEmpty()) {
+            emitToast("እባክዎ ዓመተ ምህረት፣ ክፍል፣ ሴክሽን እና የትምህርት ዓይነት ይምረጡ።")
+            return
+        }
+        val validRows = rows
+            .map { AcademicArchiveHelper.recalculateSubjectRow(it) }
+            .filter { it.studentName.isNotBlank() }
+        if (validRows.isEmpty()) {
+            emitToast("እባክዎ ቢያንስ የአንድ ተማሪ ስም እና ውጤት ያስገቡ።")
+            return
+        }
+
+        val sheetId = AcademicArchiveHelper.buildSubjectSheetId(
+            academicYear = cleanYear,
+            grade = cleanGrade,
+            section = cleanSection,
+            subjectName = cleanSubject,
+            teacherId = teacher.id
+        )
+
+        viewModelScope.launch {
+            _isArchiveCloudBusy.value = true
+            try {
+                val existing = withContext(Dispatchers.IO) {
+                    dao.getSubjectGradeSheetById(sheetId)
+                }
+                if (existing?.isLocked == true) {
+                    emitToast("🔒 ይህ ፋይል ቀድሞ ወደ አስተዳዳሪው ተልኳል፤ ድጋሚ ማስተካከል አይቻልም!")
+                    return@launch
+                }
+
+                val numberedRows = validRows.mapIndexed { idx, r -> r.copy(rowNo = idx + 1) }
+                val entity = SubjectGradeSheetEntity(
+                    id = sheetId,
+                    academicYear = cleanYear,
+                    grade = cleanGrade,
+                    section = cleanSection,
+                    subjectName = cleanSubject,
+                    teacherId = teacher.id,
+                    teacherName = teacher.teacherName,
+                    teacherCode = teacher.accessCode,
+                    rowsJson = AcademicArchiveHelper.serializeSubjectRows(numberedRows),
+                    isPublished = true,
+                    isLocked = true,
+                    updatedAt = System.currentTimeMillis()
+                )
+                val pushed = SupabaseSyncService.pushSubjectGradeSheet(entity)
+                if (pushed) {
+                    withContext(Dispatchers.IO) {
+                        dao.insertSubjectGradeSheet(entity)
+                    }
+                    emitToast("🚀 የ$cleanYear ዓ.ም $cleanGrade-$cleanSection ($cleanSubject) ውጤት በቋሚነት ለት/ቤት አስተዳዳሪ ተልኳል!")
+                    onPublished()
+                } else {
+                    val draftFallback = entity.copy(isPublished = false, isLocked = false)
+                    withContext(Dispatchers.IO) {
+                        dao.insertSubjectGradeSheet(draftFallback)
+                    }
+                    emitToast("⚠️ ኢንተርኔት ስላልተገኘ ረቂቁ በስልክ ተቀምጧል፤ ኢንተርኔት ሲኖር Publish ይጫኑ።")
+                }
+            } finally {
+                _isArchiveCloudBusy.value = false
+            }
+        }
+    }
+
+    fun saveHomeroomArchiveDraft(
+        academicYear: String,
+        grade: String,
+        section: String,
+        subjects: List<String>,
+        rows: List<HomeroomArchiveRow>,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        val cleanYear = academicYear.trim()
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val cleanSubjects = subjects.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanSubjects.isEmpty()) {
+            emitToast("እባክዎ መጀመሪያ '+ Add Subject' በመጫን ቢያንስ አንድ ትምህርት ይጨምሩ።")
+            onDone(false)
+            return
+        }
+        val nonEmptyRows = rows.filter {
+            it.studentName.isNotBlank() || it.scores.values.any { v -> v.isNotBlank() }
+        }
+        if (nonEmptyRows.isEmpty()) {
+            emitToast("እባክዎ ቢያንስ የአንድ ተማሪ ስም እና ውጤት ያስገቡ።")
+            onDone(false)
+            return
+        }
+
+        val archiveId = AcademicArchiveHelper.buildHomeroomArchiveId(cleanYear, cleanGrade, cleanSection)
+        viewModelScope.launch {
+            val existing = withContext(Dispatchers.IO) {
+                dao.getHomeroomArchiveSheetDirect(cleanYear, cleanGrade, cleanSection)
+            }
+            if (existing?.isLocked == true) {
+                emitToast("🔒 የ$cleanYear ዓ.ም ($cleanGrade-$cleanSection) ማጠቃለያ ቀድሞ ተልኳል፤ ማስተካከል አይቻልም።")
+                onDone(false)
+                return@launch
+            }
+
+            val calculatedRows = AcademicArchiveHelper.recomputeHomeroomRanks(
+                nonEmptyRows.map { AcademicArchiveHelper.recalculateHomeroomRow(it, cleanSubjects) }
+            )
+            val entity = HomeroomArchiveSheetEntity(
+                id = archiveId,
+                academicYear = cleanYear,
+                grade = cleanGrade,
+                section = cleanSection,
+                subjectsJson = AcademicArchiveHelper.serializeSubjects(cleanSubjects),
+                rowsJson = AcademicArchiveHelper.serializeHomeroomRows(calculatedRows),
+                isPublished = false,
+                isLocked = false,
+                updatedAt = System.currentTimeMillis()
+            )
+            withContext(Dispatchers.IO) {
+                dao.insertHomeroomArchiveSheet(entity)
+            }
+            emitToast("💾 የ$cleanYear ዓ.ም ማጠቃለያ ረቂቅ ተቀምጧል። ሲጨርሱ ወደ አስተዳዳሪው Publish ይጫኑ!")
+            onDone(true)
+        }
+    }
+
+    fun publishHomeroomArchiveSheet(
+        academicYear: String,
+        grade: String,
+        section: String,
+        subjects: List<String>,
+        rows: List<HomeroomArchiveRow>,
+        onPublished: () -> Unit = {}
+    ) {
+        if (_isArchiveCloudBusy.value) return
+        val cleanYear = academicYear.trim()
+        val cleanGrade = grade.trim()
+        val cleanSection = section.trim().uppercase()
+        val cleanSubjects = subjects.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanSubjects.isEmpty()) {
+            emitToast("እባክዎ '+ Add Subject' በመጫን ትምህርቶችን ይጨምሩ።")
+            return
+        }
+        val validRows = rows
+            .filter { it.studentName.isNotBlank() }
+            .map { AcademicArchiveHelper.recalculateHomeroomRow(it, cleanSubjects) }
+        if (validRows.isEmpty()) {
+            emitToast("እባክዎ ቢያንስ የአንድ ተማሪ ስም እና ውጤት ያስገቡ።")
+            return
+        }
+
+        val archiveId = AcademicArchiveHelper.buildHomeroomArchiveId(cleanYear, cleanGrade, cleanSection)
+        viewModelScope.launch {
+            _isArchiveCloudBusy.value = true
+            try {
+                val existing = withContext(Dispatchers.IO) {
+                    dao.getHomeroomArchiveSheetDirect(cleanYear, cleanGrade, cleanSection)
+                }
+                if (existing?.isLocked == true) {
+                    emitToast("🔒 ይህ የ$cleanYear ዓ.ም የስም ጠሪ ማጠቃለያ ቀድሞ ተልኳል፤ ድጋሚ ማስተካከል አይቻልም።")
+                    return@launch
+                }
+                val rankedRows = AcademicArchiveHelper.recomputeHomeroomRanks(validRows)
+                val entity = HomeroomArchiveSheetEntity(
+                    id = archiveId,
+                    academicYear = cleanYear,
+                    grade = cleanGrade,
+                    section = cleanSection,
+                    subjectsJson = AcademicArchiveHelper.serializeSubjects(cleanSubjects),
+                    rowsJson = AcademicArchiveHelper.serializeHomeroomRows(rankedRows),
+                    isPublished = true,
+                    isLocked = true,
+                    updatedAt = System.currentTimeMillis()
+                )
+                val pushed = SupabaseSyncService.pushHomeroomArchiveSheet(entity)
+                if (pushed) {
+                    withContext(Dispatchers.IO) {
+                        dao.insertHomeroomArchiveSheet(entity)
+                    }
+                    emitToast("🚀 የ$cleanYear ዓ.ም የ$cleanGrade-$cleanSection ስም ጠሪ ማጠቃለያ በቋሚነት ለአስተዳዳሪው ተልኳል!")
+                    onPublished()
+                } else {
+                    val draftFallback = entity.copy(isPublished = false, isLocked = false)
+                    withContext(Dispatchers.IO) {
+                        dao.insertHomeroomArchiveSheet(draftFallback)
+                    }
+                    emitToast("⚠️ ኢንተርኔት ስላልተገኘ ረቂቁ በስልክ ተቀምጧል፤ ኢንተርኔት ሲኖር Publish ይጫኑ።")
+                }
+            } finally {
+                _isArchiveCloudBusy.value = false
+            }
+        }
+    }
+
+    fun adminDeleteSubjectArchiveSheet(sheet: SubjectGradeSheetEntity) {
+        if (!_isAdminLoggedIn.value) {
+            emitToast("🔒 ይህን ፋይል መሰረዝ የሚችለው የት/ቤት አስተዳዳሪ ብቻ ነው!")
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.deleteSubjectGradeSheetById(sheet.id)
+            }
+            val remoteOk = SupabaseSyncService.deleteRemoteSubjectGradeSheet(sheet.id)
+            emitToast(
+                if (remoteOk) "🗑️ '${sheet.subjectName}' (${sheet.academicYear} ${sheet.grade}-${sheet.section}) ከቋሚ መዝገብ ተሰርዟል።"
+                else "🗑️ ከስልክ ተሰርዟል (ከሰርቨር ለማጥፋት ኢንተርኔት ያረጋግጡ)።"
+            )
+        }
+    }
+
+    fun adminDeleteHomeroomArchiveSheet(sheet: HomeroomArchiveSheetEntity) {
+        if (!_isAdminLoggedIn.value) {
+            emitToast("🔒 ይህን ፋይል መሰረዝ የሚችለው የት/ቤት አስተዳዳሪ ብቻ ነው!")
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.deleteHomeroomArchiveSheetById(sheet.id)
+            }
+            val remoteOk = SupabaseSyncService.deleteRemoteHomeroomArchiveSheet(sheet.id)
+            emitToast(
+                if (remoteOk) "🗑️ የስም ጠሪ ማጠቃለያ (${sheet.academicYear} ${sheet.grade}-${sheet.section}) ከቋሚ መዝገብ ተሰርዟል።"
+                else "🗑️ ከስልክ ተሰርዟል (ከሰርቨር ለማጥፋት ኢንተርኔት ያረጋግጡ)።"
+            )
+        }
+    }
+
     // ================= STUDENT CODE-ONLY RESULT LOOKUP =================
 
     fun clearStudentResultLookup() {
@@ -1321,8 +1807,23 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     ImageHelper.processAndSaveImage(context, newImageUri)
                 }
                 if (processed != null) {
-                    localImagePath = processed.first
                     imageUrl = processed.second
+                    withContext(Dispatchers.IO) {
+                        try {
+                            val src = File(processed.first)
+                            val backup = File(ImageHelper.getAnnouncementImagesDir(context), "ann_img_backup_${id}.jpg")
+                            if (src.exists()) {
+                                src.copyTo(backup, overwrite = true)
+                                val dlFile = File(ImageHelper.getAnnouncementImagesDir(context), "ann_dl_${id}.jpg")
+                                src.copyTo(dlFile, overwrite = true)
+                                src.delete()
+                                localImagePath = dlFile.absolutePath
+                                com.example.util.UiPerformanceUtils.markFileExists(dlFile.absolutePath, true)
+                            }
+                        } catch (_: Exception) {
+                            localImagePath = processed.first
+                        }
+                    }
                 }
             }
 
@@ -1341,7 +1842,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 updatedAt = System.currentTimeMillis()
             )
             dao.updateAnnouncement(announcement)
-            SupabaseSyncService.pushAnnouncement(announcement)
+            val pushed = SupabaseSyncService.pushAnnouncement(announcement)
+            if (pushed && (imageUrl != null || announcement.voiceUrl != null)) {
+                dao.updateAnnouncement(
+                    announcement.copy(
+                        imageUrl = if (imageUrl != null) "CHUNKED_IMG:$id" else null,
+                        voiceUrl = if (announcement.voiceUrl != null) "CHUNKED_VOICE:$id" else null
+                    )
+                )
+            }
             emitToast("ማስታወቂያው ተስተካክሏል።")
         }
     }

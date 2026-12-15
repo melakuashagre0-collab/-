@@ -187,3 +187,47 @@ data class TeacherSectionCodeEntity(
     val accessCode: String,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+@Immutable
+@Entity(tableName = "subject_teachers")
+data class SubjectTeacherEntity(
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
+    val teacherName: String,
+    val accessCode: String,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(tableName = "subject_grade_sheets")
+data class SubjectGradeSheetEntity(
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
+    val academicYear: String, // e.g. "2019", "2020", ...
+    val grade: String,        // "9".."12"
+    val section: String,      // "A".."I"
+    val subjectName: String,
+    val teacherId: String,
+    val teacherName: String,
+    val teacherCode: String,
+    val rowsJson: String,
+    val isPublished: Boolean = false,
+    val isLocked: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(tableName = "homeroom_archive_sheets")
+data class HomeroomArchiveSheetEntity(
+    @PrimaryKey
+    val id: String, // e.g. "hr_2019_9_A"
+    val academicYear: String,
+    val grade: String,
+    val section: String,
+    val subjectsJson: String,
+    val rowsJson: String,
+    val isPublished: Boolean = false,
+    val isLocked: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

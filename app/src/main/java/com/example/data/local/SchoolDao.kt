@@ -8,10 +8,13 @@ import androidx.room.Update
 import com.example.data.model.AdminUserEntity
 import com.example.data.model.AnnouncementEntity
 import com.example.data.model.GradeCount
+import com.example.data.model.HomeroomArchiveSheetEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.SectionCount
 import com.example.data.model.StudentEntity
 import com.example.data.model.StudentResultEntity
+import com.example.data.model.SubjectGradeSheetEntity
+import com.example.data.model.SubjectTeacherEntity
 import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.data.model.UsefulLinkEntity
@@ -310,5 +313,89 @@ interface SchoolDao {
 
     @Query("SELECT COUNT(*) FROM teacher_section_codes")
     suspend fun countTeacherSectionCodes(): Int
+
+    // Subject Teachers Roster (Admin-managed ~200 teachers with name + code)
+    @Query("SELECT * FROM subject_teachers ORDER BY teacherName ASC")
+    fun getAllSubjectTeachersFlow(): Flow<List<SubjectTeacherEntity>>
+
+    @Query("SELECT * FROM subject_teachers ORDER BY teacherName ASC")
+    suspend fun getAllSubjectTeachersDirect(): List<SubjectTeacherEntity>
+
+    @Query("SELECT * FROM subject_teachers WHERE UPPER(TRIM(accessCode)) = UPPER(TRIM(:code)) LIMIT 1")
+    suspend fun getSubjectTeacherByCode(code: String): SubjectTeacherEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSubjectTeacher(teacher: SubjectTeacherEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSubjectTeachers(teachers: List<SubjectTeacherEntity>)
+
+    @Query("DELETE FROM subject_teachers WHERE id = :id")
+    suspend fun deleteSubjectTeacherById(id: String)
+
+    @Query("DELETE FROM subject_teachers WHERE id NOT IN (:validIds)")
+    suspend fun deleteSubjectTeachersNotIn(validIds: List<String>)
+
+    @Query("DELETE FROM subject_teachers")
+    suspend fun deleteAllSubjectTeachers()
+
+    // Subject Teacher Grade Sheets (Permanent per Year + Grade + Section + Subject + Teacher)
+    @Query("SELECT * FROM subject_grade_sheets ORDER BY academicYear DESC, CAST(grade AS INTEGER) ASC, section ASC, subjectName ASC")
+    fun getAllSubjectGradeSheetsFlow(): Flow<List<SubjectGradeSheetEntity>>
+
+    @Query("SELECT * FROM subject_grade_sheets ORDER BY updatedAt DESC")
+    suspend fun getAllSubjectGradeSheetsDirect(): List<SubjectGradeSheetEntity>
+
+    @Query("SELECT * FROM subject_grade_sheets WHERE teacherId = :teacherId OR UPPER(TRIM(teacherCode)) = UPPER(TRIM(:teacherCode)) ORDER BY updatedAt DESC")
+    fun getSubjectGradeSheetsForTeacherFlow(teacherId: String, teacherCode: String): Flow<List<SubjectGradeSheetEntity>>
+
+    @Query("SELECT * FROM subject_grade_sheets WHERE id = :id LIMIT 1")
+    suspend fun getSubjectGradeSheetById(id: String): SubjectGradeSheetEntity?
+
+    @Query("SELECT * FROM subject_grade_sheets WHERE academicYear = :year AND TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) AND isPublished = 1 ORDER BY subjectName ASC, updatedAt DESC")
+    fun getPublishedSubjectSheetsForArchiveFlow(year: String, grade: String, section: String): Flow<List<SubjectGradeSheetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSubjectGradeSheet(sheet: SubjectGradeSheetEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSubjectGradeSheets(sheets: List<SubjectGradeSheetEntity>)
+
+    @Query("DELETE FROM subject_grade_sheets WHERE id = :id")
+    suspend fun deleteSubjectGradeSheetById(id: String)
+
+    @Query("DELETE FROM subject_grade_sheets WHERE isPublished = 1 AND id NOT IN (:validIds)")
+    suspend fun deletePublishedSubjectSheetsNotIn(validIds: List<String>)
+
+    @Query("DELETE FROM subject_grade_sheets WHERE isPublished = 1")
+    suspend fun deleteAllPublishedSubjectSheets()
+
+    // Homeroom Archive Summary Sheets (Permanent per Year + Grade + Section)
+    @Query("SELECT * FROM homeroom_archive_sheets ORDER BY academicYear DESC, CAST(grade AS INTEGER) ASC, section ASC")
+    fun getAllHomeroomArchiveSheetsFlow(): Flow<List<HomeroomArchiveSheetEntity>>
+
+    @Query("SELECT * FROM homeroom_archive_sheets ORDER BY updatedAt DESC")
+    suspend fun getAllHomeroomArchiveSheetsDirect(): List<HomeroomArchiveSheetEntity>
+
+    @Query("SELECT * FROM homeroom_archive_sheets WHERE academicYear = :year AND TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) LIMIT 1")
+    suspend fun getHomeroomArchiveSheetDirect(year: String, grade: String, section: String): HomeroomArchiveSheetEntity?
+
+    @Query("SELECT * FROM homeroom_archive_sheets WHERE TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) ORDER BY academicYear DESC")
+    fun getHomeroomArchiveSheetsForSectionFlow(grade: String, section: String): Flow<List<HomeroomArchiveSheetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHomeroomArchiveSheet(sheet: HomeroomArchiveSheetEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHomeroomArchiveSheets(sheets: List<HomeroomArchiveSheetEntity>)
+
+    @Query("DELETE FROM homeroom_archive_sheets WHERE id = :id")
+    suspend fun deleteHomeroomArchiveSheetById(id: String)
+
+    @Query("DELETE FROM homeroom_archive_sheets WHERE isPublished = 1 AND id NOT IN (:validIds)")
+    suspend fun deletePublishedHomeroomSheetsNotIn(validIds: List<String>)
+
+    @Query("DELETE FROM homeroom_archive_sheets WHERE isPublished = 1")
+    suspend fun deleteAllPublishedHomeroomSheets()
 }
 

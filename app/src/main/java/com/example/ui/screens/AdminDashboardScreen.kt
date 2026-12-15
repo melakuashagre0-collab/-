@@ -141,10 +141,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.TeacherAuthHelper
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FolderOpen
 import com.example.data.model.AdminUserEntity
 import com.example.data.model.AnnouncementEntity
+import com.example.data.model.HomeroomArchiveSheetEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.SubjectGradeSheetEntity
+import com.example.data.model.SubjectTeacherEntity
 import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.notification.FcmHelper
@@ -166,6 +171,8 @@ enum class AdminSection {
     BOOKS,
     LINKS,
     TEACHER_CODES,
+    SUBJECT_TEACHERS,
+    ACADEMIC_ARCHIVE,
     CREDENTIALS,
     SYNC
 }
@@ -207,6 +214,14 @@ fun AdminDashboardScreen(
     teacherSectionCodes: List<TeacherSectionCodeEntity> = emptyList(),
     onAdminUpdateTeacherCode: (grade: String, section: String, newCode: String) -> Unit = { _, _, _ -> },
     onAdminResetTeacherCode: (grade: String, section: String) -> Unit = { _, _ -> },
+    subjectTeachers: List<SubjectTeacherEntity> = emptyList(),
+    subjectArchiveSheets: List<SubjectGradeSheetEntity> = emptyList(),
+    homeroomArchiveSheets: List<HomeroomArchiveSheetEntity> = emptyList(),
+    dynamicSectionsByGrade: Map<String, List<String>> = emptyMap(),
+    onSaveSubjectTeacher: (existingId: String?, name: String, code: String, onDone: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onDeleteSubjectTeacher: (SubjectTeacherEntity) -> Unit = {},
+    onDeleteSubjectArchiveSheet: (SubjectGradeSheetEntity) -> Unit = {},
+    onDeleteHomeroomArchiveSheet: (HomeroomArchiveSheetEntity) -> Unit = {},
     onRefreshData: () -> Unit,
     onUploadAllToCloud: () -> Unit,
     onTestNotification: () -> Unit,
@@ -692,24 +707,49 @@ fun AdminDashboardScreen(
                         testTag = "admin_action_teacher_codes"
                     )
 
-                    // 7. Change Password
+                    // 7. Permanent Academic Archive (የተማሪዎች መረጃ 2019-2030)
+                    val totalArchiveCount = subjectArchiveSheets.count { it.isPublished } + homeroomArchiveSheets.count { it.isPublished }
+                    AdminActionCard(
+                        icon = Icons.Default.FolderOpen,
+                        iconTint = Color(0xFF7C3AED),
+                        bgColor = Color(0xFFF3E8FF),
+                        title = "7. የተማሪዎች መረጃ እና ውጤት ፋይል (2019–2030)",
+                        subtitle = "በዓመተ ምህረት (2019–2030)፣ በክፍልና ሴክሽን በመምህራን እና በስም ጠሪዎች የተለቀቁ ቋሚ ውጤቶችን ለማየት",
+                        badge = "$totalArchiveCount ቋሚ ፋይሎች",
+                        onClick = { activeSection = AdminSection.ACADEMIC_ARCHIVE },
+                        testTag = "admin_action_academic_archive"
+                    )
+
+                    // 8. Subject Teachers Codes (~200 Teachers)
+                    AdminActionCard(
+                        icon = Icons.Default.EditNote,
+                        iconTint = Color(0xFF0284C7),
+                        bgColor = Color(0xFFE0F2FE),
+                        title = "8. ለትምህርት ቤቱ ውጤት ማስገቢያ (የመምህራን ኮዶች)",
+                        subtitle = "ለ~200 መምህራን ስም እና ኮድ ለመስጠት፣ ለማስተካከል እና ሴቭ በማድረግ ወደ Cloud ለመላክ",
+                        badge = "${subjectTeachers.size} መምህራን",
+                        onClick = { activeSection = AdminSection.SUBJECT_TEACHERS },
+                        testTag = "admin_action_subject_teachers"
+                    )
+
+                    // 9. Change Password
                     AdminActionCard(
                         icon = Icons.Default.Lock,
                         iconTint = Color(0xFF7C3AED),
                         bgColor = Color(0xFFF3E8FF),
-                        title = "7. የይለፍ ቃል መቀየሪያ (Change Password)",
+                        title = "9. የይለፍ ቃል መቀየሪያ (Change Password)",
                         subtitle = "የአስተዳዳሪውን የተጠቃሚ ስም እና ሚስጥር ቃል ለመቀየር",
                         badge = "Admin Security",
                         onClick = { activeSection = AdminSection.CREDENTIALS },
                         testTag = "admin_action_credentials"
                     )
 
-                    // 8. Cloud Sync & Backup
+                    // 10. Cloud Sync & Backup
                     AdminActionCard(
                         icon = Icons.Default.CloudSync,
                         iconTint = Color(0xFF4338CA),
                         bgColor = Color(0xFFE0E7FF),
-                        title = "8. ዳታ ማመሳከር እና ባክአፕ (Cloud Sync)",
+                        title = "10. ዳታ ማመሳከር እና ባክአፕ (Cloud Sync)",
                         subtitle = "መረጃዎችን ከክላውድ ጋር ለማመሳከር እና Notification ለመሞከር",
                         badge = "Supabase & FCM",
                         onClick = { activeSection = AdminSection.SYNC },
@@ -1993,7 +2033,7 @@ fun AdminDashboardScreen(
                         ) {
                             Button(
                                 onClick = {
-                                    if (annTitle.isNotBlank() && (annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)) {
+                                    if (annTitle.isNotBlank() && (editingAnnId != null || annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)) {
                                         voicePlayer.release()
                                         isVoicePreviewPlaying = false
                                         if (editingAnnId != null) {
@@ -2031,7 +2071,7 @@ fun AdminDashboardScreen(
                                     .testTag("admin_publish_announcement_btn"),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                                enabled = !announcementUploadProgress.isUploading && !isRecordingVoice && annTitle.isNotBlank() && (annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)
+                                enabled = !announcementUploadProgress.isUploading && !isRecordingVoice && annTitle.isNotBlank() && (editingAnnId != null || annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)
                             ) {
                                 Text(if (editingAnnId == null) "📤 ተማሪዎች ልቀቅ (Post)" else "አስተካክለው አስቀምጥ", fontWeight = FontWeight.Bold)
                             }
@@ -2718,6 +2758,30 @@ fun AdminDashboardScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // ================= SECTION: SUBJECT TEACHERS (~200 TEACHERS & CODES) =================
+        if (activeSection == AdminSection.SUBJECT_TEACHERS) {
+            item(key = "admin_subject_teachers_item") {
+                AdminSubjectTeachersContent(
+                    subjectTeachers = subjectTeachers,
+                    onSaveTeacher = onSaveSubjectTeacher,
+                    onDeleteTeacher = onDeleteSubjectTeacher
+                )
+            }
+        }
+
+        // ================= SECTION: PERMANENT ACADEMIC ARCHIVE (2019-2030) =================
+        if (activeSection == AdminSection.ACADEMIC_ARCHIVE) {
+            item(key = "admin_academic_archive_item") {
+                AdminAcademicArchiveContent(
+                    subjectSheets = subjectArchiveSheets,
+                    homeroomSheets = homeroomArchiveSheets,
+                    dynamicSectionsByGrade = dynamicSectionsByGrade,
+                    onDeleteSubjectSheet = onDeleteSubjectArchiveSheet,
+                    onDeleteHomeroomSheet = onDeleteHomeroomArchiveSheet
+                )
             }
         }
 

@@ -5,14 +5,18 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.room.withTransaction
+import com.example.data.local.AcademicArchiveHelper
 import com.example.data.local.OfficialRulesData
 import com.example.data.local.SchoolDao
 import com.example.data.local.SchoolDatabase
 import com.example.data.local.TeacherAuthHelper
 import com.example.data.model.AnnouncementEntity
+import com.example.data.model.HomeroomArchiveSheetEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.StudentResultEntity
+import com.example.data.model.SubjectGradeSheetEntity
+import com.example.data.model.SubjectTeacherEntity
 import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.data.model.UsefulLinkEntity
@@ -250,7 +254,7 @@ object SupabaseSyncService {
     private suspend fun fetchRemoteAnnouncementsInternal(): RemoteFetchOutcome<List<AnnouncementEntity>> =
         withContext(Dispatchers.IO) {
             val request = Request.Builder()
-                .url(apiUrl("/announcements?section=not.in.(TEXTBOOK,TEXTBOOK_CHUNK,TEXTBOOK_PAYLOAD,USEFUL_LINK,ANN_MEDIA_CHUNK,CLASS_RESULTS,TEACHER_AUTH)&select=*&order=created_at.desc"))
+                .url(apiUrl("/announcements?section=not.in.(TEXTBOOK,TEXTBOOK_CHUNK,TEXTBOOK_PAYLOAD,USEFUL_LINK,ANN_MEDIA_CHUNK,CLASS_RESULTS,TEACHER_AUTH,SUBJECT_TEACHER_AUTH,ARCHIVE_SUBJECT_SHEET,ARCHIVE_HOMEROOM_SHEET)&select=*&order=created_at.desc"))
                 .header("apikey", API_KEY)
                 .header("Authorization", "Bearer $API_KEY")
                 .get()
@@ -436,8 +440,9 @@ object SupabaseSyncService {
                 if (response.isSuccessful) response.body?.string() else null
             }
 
-            if (!chunksBody.isNullOrEmpty()) {
-                val array = JSONArray(chunksBody)
+            val trimmedChunks = chunksBody?.trimStart()
+            if (!trimmedChunks.isNullOrEmpty() && trimmedChunks.startsWith("[")) {
+                val array = JSONArray(trimmedChunks)
                 val total = array.length()
                 if (total > 0) {
                     val sb = StringBuilder()
@@ -463,7 +468,8 @@ object SupabaseSyncService {
 
             downloadClient.newCall(legacyRequest).execute().use { response ->
                 if (!response.isSuccessful) return@use null
-                val body = response.body?.string() ?: return@use null
+                val body = response.body?.string()?.trimStart() ?: return@use null
+                if (!body.startsWith("[")) return@use null
                 val array = JSONArray(body)
                 if (array.length() > 0) {
                     val rawText = array.getJSONObject(0).optString("text")
@@ -1250,6 +1256,320 @@ object SupabaseSyncService {
             }
         }
 
+    // 8.6 Subject Teachers Roster Cloud Sync (SUBJECT_TEACHER_AUTH)
+    suspend fun pushSubjectTeacher(teacher: SubjectTeacherEntity): Boolean = withContext(Dispatchers.IO) {
+        val cleanName = teacher.teacherName.trim()
+        val cleanCode = AcademicArchiveHelper.normalizeTeacherCode(teacher.accessCode)
+        val payload = JSONObject().apply {
+            put("id", teacher.id)
+            put("name", cleanName)
+            put("code", cleanCode)
+            put("updatedAt", teacher.updatedAt)
+        }
+        val encodedText = android.util.Base64.encodeToString(
+            payload.toString().toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP
+        )
+        val json = JSONObject().apply {
+            put("id", "sub_teacher_${teacher.id}")
+            put("title", "[SUBJECT_TEACHER_AUTH] $cleanName")
+            put("text", encodedText)
+            put("target", teacher.id)
+            put("section", "SUBJECT_TEACHER_AUTH")
+        }
+        val request = Request.Builder()
+            .url(apiUrl("/announcements"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .header("Prefer", "resolution=merge-duplicates")
+            .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        try {
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error pushing subject teacher ${teacher.id}", e)
+            false
+        }
+    }
+
+    suspend fun deleteRemoteSubjectTeacher(teacherId: String): Boolean = withContext(Dispatchers.IO) {
+        val recordId = "sub_teacher_$teacherId"
+        val request = Request.Builder()
+            .url(apiUrl("/announcements?id=eq.$recordId"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .delete()
+            .build()
+        try {
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error deleting subject teacher $teacherId", e)
+            false
+        }
+    }
+
+    suspend fun fetchRemoteSubjectTeachers(): List<SubjectTeacherEntity> =
+        fetchRemoteSubjectTeachersInternal().data
+
+    private suspend fun fetchRemoteSubjectTeachersInternal(): RemoteFetchOutcome<List<SubjectTeacherEntity>> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(apiUrl("/announcements?section=eq.SUBJECT_TEACHER_AUTH&select=*"))
+                .header("apikey", API_KEY)
+                .header("Authorization", "Bearer $API_KEY")
+                .get()
+                .build()
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val body = response.body?.string()?.trimStart() ?: return@withContext RemoteFetchOutcome(emptyList(), false)
+                    if (!body.startsWith("[")) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val arr = JSONArray(body)
+                    val list = mutableListOf<SubjectTeacherEntity>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val rawText = obj.optString("text")
+                        try {
+                            val decoded = if (rawText.trimStart().startsWith("{")) {
+                                rawText
+                            } else {
+                                String(android.util.Base64.decode(rawText, android.util.Base64.DEFAULT), Charsets.UTF_8)
+                            }
+                            val payload = JSONObject(decoded)
+                            val id = payload.optString("id").trim()
+                            val name = payload.optString("name").trim()
+                            val code = AcademicArchiveHelper.normalizeTeacherCode(payload.optString("code"))
+                            val updatedAt = payload.optLong("updatedAt", System.currentTimeMillis())
+                            if (id.isNotBlank() && name.isNotBlank() && code.isNotBlank()) {
+                                list.add(
+                                    SubjectTeacherEntity(
+                                        id = id,
+                                        teacherName = name,
+                                        accessCode = code,
+                                        updatedAt = updatedAt
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    RemoteFetchOutcome(list, true)
+                }
+            } catch (e: Exception) {
+                logTransientIssue("Error fetching subject teachers", e)
+                RemoteFetchOutcome(emptyList(), false)
+            }
+        }
+
+    // 8.7 Permanent Subject Teacher Grade Sheets Cloud Sync (ARCHIVE_SUBJECT_SHEET)
+    suspend fun pushSubjectGradeSheet(sheet: SubjectGradeSheetEntity): Boolean = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("id", sheet.id)
+            put("year", sheet.academicYear.trim())
+            put("grade", sheet.grade.trim())
+            put("section", sheet.section.trim().uppercase())
+            put("subject", sheet.subjectName.trim())
+            put("teacherId", sheet.teacherId)
+            put("teacherName", sheet.teacherName.trim())
+            put("teacherCode", AcademicArchiveHelper.normalizeTeacherCode(sheet.teacherCode))
+            put("rows", JSONArray(sheet.rowsJson.ifBlank { "[]" }))
+            put("isPublished", sheet.isPublished)
+            put("isLocked", sheet.isLocked)
+            put("updatedAt", sheet.updatedAt)
+        }
+        val json = JSONObject().apply {
+            put("id", "arch_sub_${sheet.id}")
+            put("title", "[ARCHIVE_SUBJECT_SHEET] ${sheet.academicYear} Gr${sheet.grade}-${sheet.section} ${sheet.subjectName}")
+            put("text", payload.toString())
+            put("target", "${sheet.academicYear}_${sheet.grade}_${sheet.section}")
+            put("section", "ARCHIVE_SUBJECT_SHEET")
+        }
+        val request = Request.Builder()
+            .url(apiUrl("/announcements"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .header("Prefer", "resolution=merge-duplicates")
+            .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        try {
+            downloadClient.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error pushing subject grade sheet ${sheet.id}", e)
+            false
+        }
+    }
+
+    suspend fun deleteRemoteSubjectGradeSheet(sheetId: String): Boolean = withContext(Dispatchers.IO) {
+        val recordId = "arch_sub_$sheetId"
+        val request = Request.Builder()
+            .url(apiUrl("/announcements?id=eq.$recordId"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .delete()
+            .build()
+        try {
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error deleting remote subject sheet $sheetId", e)
+            false
+        }
+    }
+
+    private suspend fun fetchRemoteSubjectGradeSheetsInternal(): RemoteFetchOutcome<List<SubjectGradeSheetEntity>> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(apiUrl("/announcements?section=eq.ARCHIVE_SUBJECT_SHEET&select=*"))
+                .header("apikey", API_KEY)
+                .header("Authorization", "Bearer $API_KEY")
+                .get()
+                .build()
+            try {
+                downloadClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val body = response.body?.string()?.trimStart() ?: return@withContext RemoteFetchOutcome(emptyList(), false)
+                    if (!body.startsWith("[")) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val arr = JSONArray(body)
+                    val list = mutableListOf<SubjectGradeSheetEntity>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val rawText = obj.optString("text")
+                        try {
+                            val payload = JSONObject(rawText)
+                            val id = payload.optString("id").trim()
+                            val year = payload.optString("year").trim()
+                            val grade = payload.optString("grade").trim()
+                            val section = payload.optString("section").trim().uppercase()
+                            val subject = payload.optString("subject").trim()
+                            val rowsStr = payload.optJSONArray("rows")?.toString() ?: "[]"
+                            if (id.isNotBlank() && year.isNotBlank() && grade.isNotBlank() && section.isNotBlank() && subject.isNotBlank()) {
+                                list.add(
+                                    SubjectGradeSheetEntity(
+                                        id = id,
+                                        academicYear = year,
+                                        grade = grade,
+                                        section = section,
+                                        subjectName = subject,
+                                        teacherId = payload.optString("teacherId", ""),
+                                        teacherName = payload.optString("teacherName", ""),
+                                        teacherCode = payload.optString("teacherCode", ""),
+                                        rowsJson = rowsStr,
+                                        isPublished = payload.optBoolean("isPublished", true),
+                                        isLocked = payload.optBoolean("isLocked", true),
+                                        updatedAt = payload.optLong("updatedAt", System.currentTimeMillis())
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    RemoteFetchOutcome(list, true)
+                }
+            } catch (e: Exception) {
+                logTransientIssue("Error fetching subject archive sheets", e)
+                RemoteFetchOutcome(emptyList(), false)
+            }
+        }
+
+    // 8.8 Permanent Homeroom Archive Summary Sheets Cloud Sync (ARCHIVE_HOMEROOM_SHEET)
+    suspend fun pushHomeroomArchiveSheet(sheet: HomeroomArchiveSheetEntity): Boolean = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("id", sheet.id)
+            put("year", sheet.academicYear.trim())
+            put("grade", sheet.grade.trim())
+            put("section", sheet.section.trim().uppercase())
+            put("subjects", JSONArray(sheet.subjectsJson.ifBlank { "[]" }))
+            put("rows", JSONArray(sheet.rowsJson.ifBlank { "[]" }))
+            put("isPublished", sheet.isPublished)
+            put("isLocked", sheet.isLocked)
+            put("updatedAt", sheet.updatedAt)
+        }
+        val json = JSONObject().apply {
+            put("id", "arch_hr_${sheet.id}")
+            put("title", "[ARCHIVE_HOMEROOM_SHEET] ${sheet.academicYear} Gr${sheet.grade}-${sheet.section}")
+            put("text", payload.toString())
+            put("target", "${sheet.academicYear}_${sheet.grade}_${sheet.section}")
+            put("section", "ARCHIVE_HOMEROOM_SHEET")
+        }
+        val request = Request.Builder()
+            .url(apiUrl("/announcements"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .header("Prefer", "resolution=merge-duplicates")
+            .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        try {
+            downloadClient.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error pushing homeroom archive sheet ${sheet.id}", e)
+            false
+        }
+    }
+
+    suspend fun deleteRemoteHomeroomArchiveSheet(sheetId: String): Boolean = withContext(Dispatchers.IO) {
+        val recordId = "arch_hr_$sheetId"
+        val request = Request.Builder()
+            .url(apiUrl("/announcements?id=eq.$recordId"))
+            .header("apikey", API_KEY)
+            .header("Authorization", "Bearer $API_KEY")
+            .delete()
+            .build()
+        try {
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            logTransientIssue("Error deleting remote homeroom archive sheet $sheetId", e)
+            false
+        }
+    }
+
+    private suspend fun fetchRemoteHomeroomArchiveSheetsInternal(): RemoteFetchOutcome<List<HomeroomArchiveSheetEntity>> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(apiUrl("/announcements?section=eq.ARCHIVE_HOMEROOM_SHEET&select=*"))
+                .header("apikey", API_KEY)
+                .header("Authorization", "Bearer $API_KEY")
+                .get()
+                .build()
+            try {
+                downloadClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val body = response.body?.string()?.trimStart() ?: return@withContext RemoteFetchOutcome(emptyList(), false)
+                    if (!body.startsWith("[")) return@withContext RemoteFetchOutcome(emptyList(), false)
+                    val arr = JSONArray(body)
+                    val list = mutableListOf<HomeroomArchiveSheetEntity>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val rawText = obj.optString("text")
+                        try {
+                            val payload = JSONObject(rawText)
+                            val id = payload.optString("id").trim()
+                            val year = payload.optString("year").trim()
+                            val grade = payload.optString("grade").trim()
+                            val section = payload.optString("section").trim().uppercase()
+                            val subjectsStr = payload.optJSONArray("subjects")?.toString() ?: "[]"
+                            val rowsStr = payload.optJSONArray("rows")?.toString() ?: "[]"
+                            if (id.isNotBlank() && year.isNotBlank() && grade.isNotBlank() && section.isNotBlank()) {
+                                list.add(
+                                    HomeroomArchiveSheetEntity(
+                                        id = id,
+                                        academicYear = year,
+                                        grade = grade,
+                                        section = section,
+                                        subjectsJson = subjectsStr,
+                                        rowsJson = rowsStr,
+                                        isPublished = payload.optBoolean("isPublished", true),
+                                        isLocked = payload.optBoolean("isLocked", true),
+                                        updatedAt = payload.optLong("updatedAt", System.currentTimeMillis())
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    RemoteFetchOutcome(list, true)
+                }
+            } catch (e: Exception) {
+                logTransientIssue("Error fetching homeroom archive sheets", e)
+                RemoteFetchOutcome(emptyList(), false)
+            }
+        }
+
     // 9. Full Sync: merges cloud data in parallel for instantaneous refresh
     suspend fun syncWithRemote(
         dao: SchoolDao,
@@ -1271,6 +1591,9 @@ object SupabaseSyncService {
             lateinit var linksOutcome: RemoteFetchOutcome<List<UsefulLinkEntity>>
             lateinit var resultsOutcome: RemoteFetchOutcome<List<RemoteClassResultsSection>>
             lateinit var teacherCodesOutcome: RemoteFetchOutcome<List<TeacherSectionCodeEntity>>
+            lateinit var subjectTeachersOutcome: RemoteFetchOutcome<List<SubjectTeacherEntity>>
+            lateinit var subjectSheetsOutcome: RemoteFetchOutcome<List<SubjectGradeSheetEntity>>
+            lateinit var homeroomArchiveOutcome: RemoteFetchOutcome<List<HomeroomArchiveSheetEntity>>
 
             // Parallel execution: all requests fire concurrently!
             coroutineScope {
@@ -1281,6 +1604,9 @@ object SupabaseSyncService {
                 val u = async { fetchRemoteUsefulLinksInternal() }
                 val cr = async { fetchRemoteClassResultsInternal() }
                 val tc = async { fetchRemoteTeacherCodesInternal() }
+                val st = async { fetchRemoteSubjectTeachersInternal() }
+                val ss = async { fetchRemoteSubjectGradeSheetsInternal() }
+                val ha = async { fetchRemoteHomeroomArchiveSheetsInternal() }
 
                 studentOutcomesByGrade = s?.await() ?: emptyMap()
                 annOutcome = a.await()
@@ -1289,6 +1615,9 @@ object SupabaseSyncService {
                 linksOutcome = u.await()
                 resultsOutcome = cr.await()
                 teacherCodesOutcome = tc.await()
+                subjectTeachersOutcome = st.await()
+                subjectSheetsOutcome = ss.await()
+                homeroomArchiveOutcome = ha.await()
             }
 
             val anyStudentServerReachable = studentOutcomesByGrade.values.any { it.reachedServer }
@@ -1298,7 +1627,10 @@ object SupabaseSyncService {
                 booksOutcome.reachedServer ||
                 linksOutcome.reachedServer ||
                 resultsOutcome.reachedServer ||
-                teacherCodesOutcome.reachedServer
+                teacherCodesOutcome.reachedServer ||
+                subjectTeachersOutcome.reachedServer ||
+                subjectSheetsOutcome.reachedServer ||
+                homeroomArchiveOutcome.reachedServer
 
             if (!anyServerReachable) {
                 return@withContext SyncResult(
@@ -1313,6 +1645,9 @@ object SupabaseSyncService {
             val remoteUsefulLinks = linksOutcome.data
             val remoteClassResults = resultsOutcome.data
             val remoteTeacherCodes = teacherCodesOutcome.data
+            val remoteSubjectTeachers = subjectTeachersOutcome.data
+            val remoteSubjectSheets = subjectSheetsOutcome.data
+            val remoteHomeroomArchives = homeroomArchiveOutcome.data
 
             // Capture existing state before merging so we know what is brand new and avoid redundant SQLite writes
             val existingStudentsById = if (syncStudents) {
@@ -1327,6 +1662,9 @@ object SupabaseSyncService {
             val existingBooksById = dao.getAllTextbooksDirect().associateBy { it.id }
             val existingResults = dao.getAllResultsDirect()
             val existingTeacherCodesById = dao.getAllTeacherSectionCodesDirect().associateBy { it.id }
+            val existingSubjectTeachersById = dao.getAllSubjectTeachersDirect().associateBy { it.id }
+            val existingSubjectSheetsById = dao.getAllSubjectGradeSheetsDirect().associateBy { it.id }
+            val existingHomeroomArchivesById = dao.getAllHomeroomArchiveSheetsDirect().associateBy { it.id }
 
             val syncPrefs = context?.getSharedPreferences("wag_sync_state", Context.MODE_PRIVATE)
             val hasCompletedInitialSync = syncPrefs?.getBoolean("has_completed_initial_sync", false) ?: false
@@ -1623,13 +1961,84 @@ object SupabaseSyncService {
                 }
             }
 
+            // Prepare diffed Subject Teachers Roster writes
+            val subjectTeachersToUpsert = mutableListOf<SubjectTeacherEntity>()
+            var subjectTeacherValidIds: List<String>? = null
+            var clearAllSubjectTeachers = false
+            if (subjectTeachersOutcome.reachedServer) {
+                if (remoteSubjectTeachers.isNotEmpty()) {
+                    for (rt in remoteSubjectTeachers) {
+                        val existing = existingSubjectTeachersById[rt.id]
+                        if (existing == null || rt.updatedAt > existing.updatedAt ||
+                            (rt.updatedAt == existing.updatedAt && (rt.teacherName != existing.teacherName || rt.accessCode != existing.accessCode))
+                        ) {
+                            subjectTeachersToUpsert.add(rt)
+                        }
+                    }
+                    val remoteIds = remoteSubjectTeachers.map { it.id }
+                    val remoteIdSet = remoteIds.toSet()
+                    if (existingSubjectTeachersById.keys.any { it !in remoteIdSet }) {
+                        subjectTeacherValidIds = remoteIds
+                    }
+                } else if (hasCompletedInitialSync && existingSubjectTeachersById.isNotEmpty()) {
+                    clearAllSubjectTeachers = true
+                }
+            }
+
+            // Prepare diffed Subject Grade Sheets Archive writes (published sheets only; local unpublished drafts stay safe!)
+            val subjectSheetsToUpsert = mutableListOf<SubjectGradeSheetEntity>()
+            var subjectSheetValidIds: List<String>? = null
+            var clearAllPublishedSubjectSheets = false
+            if (subjectSheetsOutcome.reachedServer) {
+                if (remoteSubjectSheets.isNotEmpty()) {
+                    for (rs in remoteSubjectSheets) {
+                        val existing = existingSubjectSheetsById[rs.id]
+                        if (existing == null || rs != existing) {
+                            subjectSheetsToUpsert.add(rs)
+                        }
+                    }
+                    val remoteIds = remoteSubjectSheets.map { it.id }
+                    val remoteIdSet = remoteIds.toSet()
+                    if (existingSubjectSheetsById.values.any { it.isPublished && it.id !in remoteIdSet }) {
+                        subjectSheetValidIds = remoteIds
+                    }
+                } else if (hasCompletedInitialSync && existingSubjectSheetsById.values.any { it.isPublished }) {
+                    clearAllPublishedSubjectSheets = true
+                }
+            }
+
+            // Prepare diffed Homeroom Archive Summary Sheets writes (published sheets only; local unpublished drafts stay safe!)
+            val homeroomArchivesToUpsert = mutableListOf<HomeroomArchiveSheetEntity>()
+            var homeroomArchiveValidIds: List<String>? = null
+            var clearAllPublishedHomeroomArchives = false
+            if (homeroomArchiveOutcome.reachedServer) {
+                if (remoteHomeroomArchives.isNotEmpty()) {
+                    for (rh in remoteHomeroomArchives) {
+                        val existing = existingHomeroomArchivesById[rh.id]
+                        if (existing == null || rh != existing) {
+                            homeroomArchivesToUpsert.add(rh)
+                        }
+                    }
+                    val remoteIds = remoteHomeroomArchives.map { it.id }
+                    val remoteIdSet = remoteIds.toSet()
+                    if (existingHomeroomArchivesById.values.any { it.isPublished && it.id !in remoteIdSet }) {
+                        homeroomArchiveValidIds = remoteIds
+                    }
+                } else if (hasCompletedInitialSync && existingHomeroomArchivesById.values.any { it.isPublished }) {
+                    clearAllPublishedHomeroomArchives = true
+                }
+            }
+
             val hasAnyDbWrites = studentsToUpsert.isNotEmpty() || studentIdsToDelete.isNotEmpty() ||
                 annToUpsert.isNotEmpty() || annValidIds != null || clearAllAnnouncements ||
                 rulesToUpsert.isNotEmpty() || ruleValidIds != null || clearAllRules ||
                 linksToUpsert.isNotEmpty() || linkValidIds != null || clearAllLinks ||
                 booksToUpsert.isNotEmpty() || bookValidIds != null || clearAllBooks ||
                 resultSectionsToReplace.isNotEmpty() || clearAllResults || resultKeysToRetain != null ||
-                teacherCodesToUpsert.isNotEmpty()
+                teacherCodesToUpsert.isNotEmpty() ||
+                subjectTeachersToUpsert.isNotEmpty() || subjectTeacherValidIds != null || clearAllSubjectTeachers ||
+                subjectSheetsToUpsert.isNotEmpty() || subjectSheetValidIds != null || clearAllPublishedSubjectSheets ||
+                homeroomArchivesToUpsert.isNotEmpty() || homeroomArchiveValidIds != null || clearAllPublishedHomeroomArchives
 
             if (hasAnyDbWrites) {
                 val applyWrites: suspend () -> Unit = {
@@ -1664,6 +2073,30 @@ object SupabaseSyncService {
                     }
                     if (teacherCodesToUpsert.isNotEmpty()) {
                         dao.insertTeacherSectionCodes(teacherCodesToUpsert)
+                    }
+                    if (subjectTeachersToUpsert.isNotEmpty()) {
+                        dao.insertSubjectTeachers(subjectTeachersToUpsert)
+                    }
+                    if (clearAllSubjectTeachers) {
+                        dao.deleteAllSubjectTeachers()
+                    } else {
+                        subjectTeacherValidIds?.let { dao.deleteSubjectTeachersNotIn(it) }
+                    }
+                    if (subjectSheetsToUpsert.isNotEmpty()) {
+                        dao.insertSubjectGradeSheets(subjectSheetsToUpsert)
+                    }
+                    if (clearAllPublishedSubjectSheets) {
+                        dao.deleteAllPublishedSubjectSheets()
+                    } else {
+                        subjectSheetValidIds?.let { dao.deletePublishedSubjectSheetsNotIn(it) }
+                    }
+                    if (homeroomArchivesToUpsert.isNotEmpty()) {
+                        dao.insertHomeroomArchiveSheets(homeroomArchivesToUpsert)
+                    }
+                    if (clearAllPublishedHomeroomArchives) {
+                        dao.deleteAllPublishedHomeroomSheets()
+                    } else {
+                        homeroomArchiveValidIds?.let { dao.deletePublishedHomeroomSheetsNotIn(it) }
                     }
                 }
 

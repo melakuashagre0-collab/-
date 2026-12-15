@@ -75,8 +75,12 @@ import com.example.ui.theme.SchoolPrimary
 import com.example.util.PdfHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,45 +109,59 @@ fun PdfReaderScreen(
         if (scale == 1f) offset = Offset.Zero
     }
 
-    // PDF Renderer state holder
+    // PDF Renderer state holder guarded by a Mutex so rapid page flips or closing never race PdfRenderer
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
     var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
+    val pdfMutex = remember(filePath) { Mutex() }
+    val renderSeq = remember(filePath) { AtomicInteger(0) }
+    val isDisposed = remember(filePath) { AtomicBoolean(false) }
 
     fun renderPage(index: Int) {
         val currentRenderer = renderer ?: return
-        if (index < 0 || index >= currentRenderer.pageCount) return
+        if (index < 0 || index >= currentRenderer.pageCount || isDisposed.get()) return
+        val ticket = renderSeq.incrementAndGet()
 
         coroutineScope.launch {
             isLoading = true
+            errorMessage = null
+            var renderedBitmap: Bitmap? = null
+            var renderErr: String? = null
             withContext(Dispatchers.IO) {
-                try {
-                    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-                    val isLowRam = am?.isLowRamDevice == true || (am?.memoryClass ?: 256) <= 256
-                    val maxPageWidth = if (isLowRam) 1280 else 1800
-                    val scaleFactor = if (isLowRam) 1.5f else 2.0f
+                pdfMutex.withLock {
+                    if (isDisposed.get() || ticket != renderSeq.get()) return@withLock
+                    try {
+                        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                        val isLowRam = am?.isLowRamDevice == true || (am?.memoryClass ?: 256) <= 256
+                        val maxPageWidth = if (isLowRam) 1280 else 1800
+                        val scaleFactor = if (isLowRam) 1.5f else 2.0f
 
-                    val page = currentRenderer.openPage(index)
-                    val targetWidth = (page.width * scaleFactor).toInt().coerceIn(page.width.coerceAtLeast(1), maxPageWidth)
-                    val targetHeight = (page.height * (targetWidth.toFloat() / page.width.coerceAtLeast(1))).toInt().coerceAtLeast(1)
-                    val bitmap = try {
-                        Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                    } catch (_: OutOfMemoryError) {
-                        Bitmap.createBitmap(page.width.coerceAtLeast(1), page.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                        currentRenderer.openPage(index).use { page ->
+                            val targetWidth = (page.width * scaleFactor).toInt().coerceIn(page.width.coerceAtLeast(1), maxPageWidth)
+                            val targetHeight = (page.height * (targetWidth.toFloat() / page.width.coerceAtLeast(1))).toInt().coerceAtLeast(1)
+                            val bitmap = try {
+                                Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                            } catch (_: OutOfMemoryError) {
+                                Bitmap.createBitmap(page.width.coerceAtLeast(1), page.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                            }
+                            bitmap.eraseColor(android.graphics.Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            renderedBitmap = bitmap
+                        }
+                    } catch (e: Exception) {
+                        if (!isDisposed.get()) {
+                            renderErr = "ገጹን በማሳየት ላይ ችግር አጋጥሟል፡ ${e.localizedMessage}"
+                        }
                     }
-                    bitmap.eraseColor(android.graphics.Color.WHITE)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    page.close()
-
-                    withContext(Dispatchers.Main) {
-                        currentBitmap = bitmap
-                        currentPageIndex = index
-                        isLoading = false
-                    }
-                } catch (e: Exception) {
-                    withContext(Dispatchers.Main) {
-                        errorMessage = "ገጹን በማሳየት ላይ ችግር አጋጥሟል፡ ${e.localizedMessage}"
-                        isLoading = false
-                    }
+                }
+            }
+            if (!isDisposed.get() && ticket == renderSeq.get()) {
+                if (renderedBitmap != null) {
+                    currentBitmap = renderedBitmap
+                    currentPageIndex = index
+                    isLoading = false
+                } else if (renderErr != null) {
+                    errorMessage = renderErr
+                    isLoading = false
                 }
             }
         }
@@ -165,6 +183,11 @@ fun PdfReaderScreen(
                 val pdfRenderer = PdfRenderer(descriptor)
 
                 withContext(Dispatchers.Main) {
+                    if (isDisposed.get()) {
+                        runCatching { pdfRenderer.close() }
+                        runCatching { descriptor.close() }
+                        return@withContext
+                    }
                     pfd = descriptor
                     renderer = pdfRenderer
                     pageCount = pdfRenderer.pageCount
@@ -179,12 +202,19 @@ fun PdfReaderScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(filePath) {
         onDispose {
-            try {
-                renderer?.close()
-                pfd?.close()
-            } catch (_: Exception) {}
+            isDisposed.set(true)
+            val activeRenderer = renderer
+            val activePfd = pfd
+            renderer = null
+            pfd = null
+            coroutineScope.launch(Dispatchers.IO) {
+                pdfMutex.withLock {
+                    runCatching { activeRenderer?.close() }
+                    runCatching { activePfd?.close() }
+                }
+            }
         }
     }
 

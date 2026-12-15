@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,7 +73,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.HomeroomArchiveRow
 import com.example.data.local.TeacherAuthHelper
+import com.example.data.model.HomeroomArchiveSheetEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.StudentResultEntity
 import com.example.ui.theme.LocalAppLanguage
@@ -91,6 +94,18 @@ fun TeacherResultsScreen(
     classStudents: List<StudentEntity>,
     sectionResults: List<StudentResultEntity>,
     isCloudBusy: Boolean = false,
+    archiveSheets: List<HomeroomArchiveSheetEntity> = emptyList(),
+    isArchiveCloudBusy: Boolean = false,
+    onSaveArchiveDraft: (
+        academicYear: String,
+        subjects: List<String>,
+        rows: List<HomeroomArchiveRow>
+    ) -> Unit = { _, _, _ -> },
+    onPublishArchiveSheet: (
+        academicYear: String,
+        subjects: List<String>,
+        rows: List<HomeroomArchiveRow>
+    ) -> Unit = { _, _, _ -> },
     onGenerateNextCode: suspend () -> String,
     onAddOrUpdateResult: (
         existingId: String?,
@@ -114,6 +129,9 @@ fun TeacherResultsScreen(
     val lang = LocalAppLanguage.current
     val isDark = LocalIsDarkTheme.current
     val scope = rememberCoroutineScope()
+
+    // 0 = Release Results to Students, 1 = Send Multi-Subject Summary to School Admin Archive
+    var teacherMode by remember { mutableIntStateOf(0) }
 
     var editingRowId by remember { mutableStateOf<String?>(null) }
     var studentName by remember { mutableStateOf("") }
@@ -294,6 +312,73 @@ fun TeacherResultsScreen(
             }
         }
 
+        // Two Modes Switcher: 1) Release Results to Students, 2) Send Multi-Subject Summary to School Admin
+        item(key = "teacher_mode_switcher") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { teacherMode = 0 }
+                        .testTag("teacher_mode_students_tab"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (teacherMode == 0) accent else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, if (teacherMode == 0) accent else SchoolCardBorder)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+                        Text(
+                            text = lang.pick("🎓 ለተማሪዎች ውጤት ልቀቅ", "🎓 Student Results"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (teacherMode == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { teacherMode = 1 }
+                        .testTag("teacher_mode_admin_archive_tab"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (teacherMode == 1) Color(0xFF7C3AED) else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, if (teacherMode == 1) Color(0xFF7C3AED) else SchoolCardBorder)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+                        Text(
+                            text = lang.pick("🗂️ ለአስተዳዳሪ ማጠቃለያ", "🗂️ Admin Summary"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (teacherMode == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (teacherMode == 1) {
+            item(key = "homeroom_admin_summary_item") {
+                HomeroomAdminSummaryContent(
+                    grade = grade,
+                    section = section,
+                    classStudents = classStudents,
+                    archiveSheets = archiveSheets,
+                    isCloudBusy = isArchiveCloudBusy,
+                    onSaveDraft = onSaveArchiveDraft,
+                    onPublishToAdmin = onPublishArchiveSheet
+                )
+            }
+        } else {
         // 2. Add / Edit Student Result Card (5 required fields + Student Name)
         item(key = "teacher_entry_form") {
             Card(
@@ -836,6 +921,7 @@ fun TeacherResultsScreen(
                     }
                 }
             }
+        }
         }
     }
 

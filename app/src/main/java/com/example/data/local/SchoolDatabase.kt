@@ -9,10 +9,13 @@ import androidx.room.migration.Migration
 import androidx.room.withTransaction
 import com.example.data.model.AdminUserEntity
 import com.example.data.model.AnnouncementEntity
+import com.example.data.model.HomeroomArchiveSheetEntity
 import com.example.data.model.SchoolRuleEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.StudentNoteEntity
 import com.example.data.model.StudentResultEntity
+import com.example.data.model.SubjectGradeSheetEntity
+import com.example.data.model.SubjectTeacherEntity
 import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.data.model.UsefulLinkEntity
@@ -34,9 +37,12 @@ import java.util.UUID
         UsefulLinkEntity::class,
         StudentNoteEntity::class,
         StudentResultEntity::class,
-        TeacherSectionCodeEntity::class
+        TeacherSectionCodeEntity::class,
+        SubjectTeacherEntity::class,
+        SubjectGradeSheetEntity::class,
+        HomeroomArchiveSheetEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class SchoolDatabase : RoomDatabase() {
@@ -115,6 +121,57 @@ abstract class SchoolDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13: Migration = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `subject_teachers` (
+                        `id` TEXT NOT NULL,
+                        `teacherName` TEXT NOT NULL,
+                        `accessCode` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `subject_grade_sheets` (
+                        `id` TEXT NOT NULL,
+                        `academicYear` TEXT NOT NULL,
+                        `grade` TEXT NOT NULL,
+                        `section` TEXT NOT NULL,
+                        `subjectName` TEXT NOT NULL,
+                        `teacherId` TEXT NOT NULL,
+                        `teacherName` TEXT NOT NULL,
+                        `teacherCode` TEXT NOT NULL,
+                        `rowsJson` TEXT NOT NULL,
+                        `isPublished` INTEGER NOT NULL,
+                        `isLocked` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `homeroom_archive_sheets` (
+                        `id` TEXT NOT NULL,
+                        `academicYear` TEXT NOT NULL,
+                        `grade` TEXT NOT NULL,
+                        `section` TEXT NOT NULL,
+                        `subjectsJson` TEXT NOT NULL,
+                        `rowsJson` TEXT NOT NULL,
+                        `isPublished` INTEGER NOT NULL,
+                        `isLocked` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SchoolDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -123,7 +180,7 @@ abstract class SchoolDatabase : RoomDatabase() {
                     "wag_sium_school.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                     .fallbackToDestructiveMigration()
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

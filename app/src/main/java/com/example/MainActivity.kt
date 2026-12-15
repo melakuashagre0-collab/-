@@ -54,6 +54,8 @@ import com.example.ui.screens.RulesScreen
 import com.example.ui.screens.SectionsScreen
 import com.example.ui.screens.StudentResultsScreen
 import com.example.ui.screens.StudentsScreen
+import com.example.ui.screens.SubjectTeacherAuthScreen
+import com.example.ui.screens.SubjectTeacherDashboardScreen
 import com.example.ui.screens.TeacherClassAuthScreen
 import com.example.ui.screens.TeacherResultsScreen
 import com.example.ui.screens.UsefulLinksScreen
@@ -240,6 +242,8 @@ fun MainAppContent(
             "የ${(currentScreen as Screen.TeacherResultsDashboard).grade}ኛ-${(currentScreen as Screen.TeacherResultsDashboard).section} ውጤት",
             "Grade ${(currentScreen as Screen.TeacherResultsDashboard).grade}-${(currentScreen as Screen.TeacherResultsDashboard).section} Results"
         )
+        is Screen.SubjectTeacherAuth -> appLanguage.pick("የመምህራን ውጤት ማስገቢያ", "Subject Teacher Sign-In")
+        is Screen.SubjectTeacherDashboard -> (currentScreen as Screen.SubjectTeacherDashboard).teacherName
         is Screen.BooksGrades -> appLanguage.pick("የተማሪዎች መጽሐፍት", "Student Textbooks")
         is Screen.BooksList -> appLanguage.pick("${(currentScreen as Screen.BooksList).grade}ኛ ክፍል መጽሐፍት", "Grade ${(currentScreen as Screen.BooksList).grade} Textbooks")
         is Screen.PdfReader -> (currentScreen as Screen.PdfReader).title
@@ -256,11 +260,13 @@ fun MainAppContent(
         is Screen.UsefulLinks -> appLanguage.pick("ይፋዊ ድረ-ገጾችና መረጃዎች", "Official websites & resources")
         is Screen.Notes -> appLanguage.pick("የግል ማስታወሻ ደብተር", "Personal study notes")
         is Screen.StudentResults -> appLanguage.pick("በተማሪ ኮድ ብቻ ውጤትዎን ይመልከቱ", "Lookup result by student code")
-        is Screen.PortalChooser -> appLanguage.pick("ለመምህራን ወይም ለት/ቤት አስተዳደር ይምረጡ", "Choose Homeroom Teacher or School Admin")
+        is Screen.PortalChooser -> appLanguage.pick("ስም ጠሪ፣ መምህራን ወይም ት/ቤት አስተዳደር ይምረጡ", "Choose Homeroom, Subject Teacher, or School Admin")
         is Screen.AdminLogin -> appLanguage.pick("የአስተዳደር መግቢያ", "Administration sign-in")
         is Screen.AdminDashboard -> appLanguage.pick("መረጃዎችን አስተዳድር", "Manage school records")
         is Screen.TeacherSelectClass -> appLanguage.pick("ክፍል (9-12)፣ ሴክሽን እና ኮድ ያስገቡ", "Select Grade, Section & Secret Code")
-        is Screen.TeacherResultsDashboard -> appLanguage.pick("ውጤት መመዝገቢያ እና መልቀቂያ", "Enter, publish & clear results")
+        is Screen.TeacherResultsDashboard -> appLanguage.pick("ውጤት መመዝገቢያ እና መልቀቂያ", "Enter, publish & archive results")
+        is Screen.SubjectTeacherAuth -> appLanguage.pick("የመምህር ኮድዎን አስገብተው ስምዎን ያረጋግጡ", "Enter your teacher code to confirm name")
+        is Screen.SubjectTeacherDashboard -> appLanguage.pick("የ40%፣ 60% እና 100% ውጤት ማስገቢያ", "40%, 60% & 100% Subject Grade Sheet")
         is Screen.BooksGrades -> appLanguage.pick("የመማሪያ መጽሐፍትን ያውርዱ", "Download offline PDF textbooks")
         is Screen.BooksList -> appLanguage.pick("መጽሐፍትን በኦፍላይን ያንብቡ", "Read textbooks offline")
         is Screen.PdfReader -> "PDF Reader"
@@ -507,8 +513,10 @@ fun MainAppContent(
 
                 is Screen.PortalChooser -> {
                     val loggedInTeacherClass by viewModel.loggedInTeacherClass.collectAsStateWithLifecycle()
+                    val loggedInSubjectTeacher by viewModel.loggedInSubjectTeacher.collectAsStateWithLifecycle()
                     AdminPortalChooserScreen(
                         loggedInTeacherClass = loggedInTeacherClass,
+                        loggedInSubjectTeacherName = loggedInSubjectTeacher?.teacherName,
                         onChooseSchoolAdmin = {
                             if (isAdminLoggedIn) {
                                 viewModel.navigateFromUi(Screen.AdminDashboard)
@@ -523,6 +531,20 @@ fun MainAppContent(
                                 viewModel.navigateFromUi(Screen.TeacherResultsDashboard(parts[0], parts[1]))
                             } else {
                                 viewModel.navigateFromUi(Screen.TeacherSelectClass)
+                            }
+                        },
+                        onChooseSubjectTeacher = {
+                            val active = loggedInSubjectTeacher
+                            if (active != null) {
+                                viewModel.navigateFromUi(
+                                    Screen.SubjectTeacherDashboard(
+                                        teacherId = active.id,
+                                        teacherName = active.teacherName,
+                                        teacherCode = active.accessCode
+                                    )
+                                )
+                            } else {
+                                viewModel.navigateFromUi(Screen.SubjectTeacherAuth)
                             }
                         },
                         onBack = { viewModel.goBackFromUi() }
@@ -560,7 +582,11 @@ fun MainAppContent(
                     val sectionResults by remember(screen.grade, screen.section) {
                         viewModel.resultsForSectionFlow(screen.grade, screen.section)
                     }.collectAsStateWithLifecycle(initialValue = emptyList())
+                    val archiveSheets by remember(screen.grade, screen.section) {
+                        viewModel.homeroomArchiveSheetsForSectionFlow(screen.grade, screen.section)
+                    }.collectAsStateWithLifecycle(initialValue = emptyList())
                     val isResultsCloudBusy by viewModel.isResultsCloudBusy.collectAsStateWithLifecycle()
+                    val isArchiveCloudBusy by viewModel.isArchiveCloudBusy.collectAsStateWithLifecycle()
 
                     TeacherResultsScreen(
                         grade = screen.grade,
@@ -568,6 +594,26 @@ fun MainAppContent(
                         classStudents = classStudents,
                         sectionResults = sectionResults,
                         isCloudBusy = isResultsCloudBusy,
+                        archiveSheets = archiveSheets,
+                        isArchiveCloudBusy = isArchiveCloudBusy,
+                        onSaveArchiveDraft = { year, subjects, rows ->
+                            viewModel.saveHomeroomArchiveDraft(
+                                academicYear = year,
+                                grade = screen.grade,
+                                section = screen.section,
+                                subjects = subjects,
+                                rows = rows
+                            )
+                        },
+                        onPublishArchiveSheet = { year, subjects, rows ->
+                            viewModel.publishHomeroomArchiveSheet(
+                                academicYear = year,
+                                grade = screen.grade,
+                                section = screen.section,
+                                subjects = subjects,
+                                rows = rows
+                            )
+                        },
                         onGenerateNextCode = { viewModel.generateNextUniqueStudentCode(screen.grade, screen.section) },
                         onAddOrUpdateResult = { existingId, name, code, total, avg, rank, passed, onSaved ->
                             viewModel.addOrUpdateSectionResult(
@@ -595,6 +641,74 @@ fun MainAppContent(
                     )
                 }
 
+                is Screen.SubjectTeacherAuth -> {
+                    val matchedTeacher by viewModel.matchedSubjectTeacherPreview.collectAsStateWithLifecycle()
+                    val isAuthBusy by viewModel.isSubjectTeacherAuthBusy.collectAsStateWithLifecycle()
+                    SubjectTeacherAuthScreen(
+                        matchedTeacher = matchedTeacher,
+                        isBusy = isAuthBusy,
+                        onLookupByCode = { code -> viewModel.lookupSubjectTeacherByCode(code) },
+                        onClearMatchedTeacher = { viewModel.clearSubjectTeacherPreview() },
+                        onConfirmEnter = { teacher -> viewModel.confirmEnterSubjectTeacher(teacher) },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
+                is Screen.SubjectTeacherDashboard -> {
+                    val loggedInTeacher by viewModel.loggedInSubjectTeacher.collectAsStateWithLifecycle()
+                    val activeTeacher = loggedInTeacher ?: com.example.data.model.SubjectTeacherEntity(
+                        id = screen.teacherId,
+                        teacherName = screen.teacherName,
+                        accessCode = screen.teacherCode
+                    )
+                    val teacherSheets by remember(activeTeacher.id, activeTeacher.accessCode) {
+                        viewModel.subjectGradeSheetsForTeacherFlow(activeTeacher.id, activeTeacher.accessCode)
+                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+                    val isArchiveCloudBusy by viewModel.isArchiveCloudBusy.collectAsStateWithLifecycle()
+                    val g9Sections by remember { viewModel.sectionCountsFlow("9") }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    val g10Sections by remember { viewModel.sectionCountsFlow("10") }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    val g11Sections by remember { viewModel.sectionCountsFlow("11") }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    val g12Sections by remember { viewModel.sectionCountsFlow("12") }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    val dynamicSectionsByGrade = remember(g9Sections, g10Sections, g11Sections, g12Sections) {
+                        mapOf(
+                            "9" to g9Sections.keys.toList(),
+                            "10" to g10Sections.keys.toList(),
+                            "11" to g11Sections.keys.toList(),
+                            "12" to g12Sections.keys.toList()
+                        )
+                    }
+
+                    SubjectTeacherDashboardScreen(
+                        teacher = activeTeacher,
+                        teacherSheets = teacherSheets,
+                        dynamicSectionsByGrade = dynamicSectionsByGrade,
+                        isCloudBusy = isArchiveCloudBusy,
+                        onSaveDraft = { year, grade, section, subject, rows ->
+                            viewModel.saveSubjectGradeSheetDraft(
+                                academicYear = year,
+                                grade = grade,
+                                section = section,
+                                subjectName = subject,
+                                teacher = activeTeacher,
+                                rows = rows
+                            )
+                        },
+                        onPublishSheet = { year, grade, section, subject, rows, onPublished ->
+                            viewModel.publishSubjectGradeSheet(
+                                academicYear = year,
+                                grade = grade,
+                                section = section,
+                                subjectName = subject,
+                                teacher = activeTeacher,
+                                rows = rows,
+                                onPublished = onPublished
+                            )
+                        },
+                        onLogout = { viewModel.logoutSubjectTeacher() },
+                        onBack = { viewModel.goBackFromUi() }
+                    )
+                }
+
                 is Screen.AdminLogin -> {
                     AdminLoginScreen(
                         onLogin = { u, p -> viewModel.login(u, p) },
@@ -610,6 +724,21 @@ fun MainAppContent(
                     val usefulLinks by viewModel.allUsefulLinks.collectAsStateWithLifecycle()
                     val adminCredentials by viewModel.adminCredentials.collectAsStateWithLifecycle()
                     val teacherSectionCodes by viewModel.allTeacherSectionCodes.collectAsStateWithLifecycle()
+                    val subjectTeachers by viewModel.allSubjectTeachers.collectAsStateWithLifecycle()
+                    val subjectArchiveSheets by viewModel.allSubjectGradeSheets.collectAsStateWithLifecycle()
+                    val homeroomArchiveSheets by viewModel.allHomeroomArchiveSheets.collectAsStateWithLifecycle()
+                    val g9Sections by remember { viewModel.sectionCountsFlow("9") }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    val g10Sections by remember { viewModel.sectionCountsFlow("10") }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    val g11Sections by remember { viewModel.sectionCountsFlow("11") }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    val g12Sections by remember { viewModel.sectionCountsFlow("12") }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                    val dynamicSectionsByGrade = remember(g9Sections, g10Sections, g11Sections, g12Sections) {
+                        mapOf(
+                            "9" to g9Sections.keys.toList(),
+                            "10" to g10Sections.keys.toList(),
+                            "11" to g11Sections.keys.toList(),
+                            "12" to g12Sections.keys.toList()
+                        )
+                    }
                     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
                     val announcementUploadProgress by viewModel.announcementUploadProgress.collectAsStateWithLifecycle()
                     AdminDashboardScreen(
@@ -652,6 +781,22 @@ fun MainAppContent(
                         },
                         onAdminResetTeacherCode = { g, sec ->
                             viewModel.adminResetTeacherSectionCodeToDefault(g, sec)
+                        },
+                        subjectTeachers = subjectTeachers,
+                        subjectArchiveSheets = subjectArchiveSheets,
+                        homeroomArchiveSheets = homeroomArchiveSheets,
+                        dynamicSectionsByGrade = dynamicSectionsByGrade,
+                        onSaveSubjectTeacher = { existingId, name, code, onDone ->
+                            viewModel.saveSubjectTeacher(existingId, name, code, onDone)
+                        },
+                        onDeleteSubjectTeacher = { teacher ->
+                            viewModel.deleteSubjectTeacher(teacher)
+                        },
+                        onDeleteSubjectArchiveSheet = { sheet ->
+                            viewModel.adminDeleteSubjectArchiveSheet(sheet)
+                        },
+                        onDeleteHomeroomArchiveSheet = { sheet ->
+                            viewModel.adminDeleteHomeroomArchiveSheet(sheet)
                         },
                         onRefreshData = { viewModel.syncData(context, forceSyncStudents = true) },
                         onUploadAllToCloud = { viewModel.uploadAllToCloud() },
