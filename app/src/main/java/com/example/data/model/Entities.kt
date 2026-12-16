@@ -204,6 +204,7 @@ data class SubjectGradeSheetEntity(
     @PrimaryKey
     val id: String = UUID.randomUUID().toString(),
     val academicYear: String, // e.g. "2019", "2020", ...
+    val semester: String = "1", // "1" = 1st Semester, "2" = 2nd Semester
     val grade: String,        // "9".."12"
     val section: String,      // "A".."I"
     val subjectName: String,
@@ -220,8 +221,9 @@ data class SubjectGradeSheetEntity(
 @Entity(tableName = "homeroom_archive_sheets")
 data class HomeroomArchiveSheetEntity(
     @PrimaryKey
-    val id: String, // e.g. "hr_2019_9_A"
+    val id: String, // e.g. "hr_2019_sem1_9_A"
     val academicYear: String,
+    val semester: String = "1", // "1" = 1st Semester, "2" = 2nd Semester
     val grade: String,
     val section: String,
     val subjectsJson: String,

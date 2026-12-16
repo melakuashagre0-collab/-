@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Save
@@ -57,6 +59,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,12 +71,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AcademicArchiveHelper
 import com.example.data.local.SubjectStudentRow
 import com.example.data.local.TeacherAuthHelper
+import com.example.data.model.StudentEntity
 import com.example.data.model.SubjectGradeSheetEntity
 import com.example.data.model.SubjectTeacherEntity
-import com.example.ui.components.SubjectGradeSpreadsheetTable
+import com.example.ui.components.FullScreenSubjectSpreadsheet
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.SchoolCardBorder
@@ -80,6 +86,9 @@ import com.example.ui.theme.SchoolError
 import com.example.ui.theme.SchoolMuted
 import com.example.ui.theme.SchoolPrimary
 import com.example.ui.theme.SchoolSuccess
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -87,9 +96,11 @@ fun SubjectTeacherDashboardScreen(
     teacher: SubjectTeacherEntity,
     teacherSheets: List<SubjectGradeSheetEntity>,
     dynamicSectionsByGrade: Map<String, List<String>> = emptyMap(),
+    studentsForSectionFlow: (grade: String, section: String) -> Flow<List<StudentEntity>> = { _, _ -> emptyFlow() },
     isCloudBusy: Boolean = false,
     onSaveDraft: (
         academicYear: String,
+        semester: String,
         grade: String,
         section: String,
         subjectName: String,
@@ -97,6 +108,7 @@ fun SubjectTeacherDashboardScreen(
     ) -> Unit,
     onPublishSheet: (
         academicYear: String,
+        semester: String,
         grade: String,
         section: String,
         subjectName: String,
@@ -104,46 +116,54 @@ fun SubjectTeacherDashboardScreen(
         onPublished: () -> Unit
     ) -> Unit,
     onLogout: () -> Unit,
+    onFullScreenChange: (Boolean) -> Unit = {},
     onBack: () -> Unit
 ) {
     val lang = LocalAppLanguage.current
     val isDark = LocalIsDarkTheme.current
     val accent = Color(0xFF0284C7)
 
-    // Step 1 = Year (2019..2030), 2 = Grade (9..12), 3 = Section (A..I), 4 = Subject, 5 = Spreadsheet
-    var currentStep by remember { mutableIntStateOf(1) }
+    // Step 1 = Year (2019..2030), 2 = Semester (1/2), 3 = Grade (9..12), 4 = Section (A..I), 5 = Subject, 6 = Enter Table
+    var currentStep by rememberSaveable { mutableIntStateOf(1) }
+    var isFullScreenTable by rememberSaveable { mutableStateOf(false) }
 
-    var selectedYear by remember { mutableStateOf("2019") }
-    var selectedGrade by remember { mutableStateOf("9") }
+    var selectedYear by rememberSaveable { mutableStateOf("2019") }
+    var selectedSemester by rememberSaveable { mutableStateOf("1") }
+    var selectedGrade by rememberSaveable { mutableStateOf("9") }
     val sections = remember(selectedGrade, dynamicSectionsByGrade) {
         TeacherAuthHelper.sectionsForGrade(selectedGrade, dynamicSectionsByGrade[selectedGrade].orEmpty())
     }
-    var selectedSection by remember { mutableStateOf("A") }
+    var selectedSection by rememberSaveable { mutableStateOf("A") }
     if (selectedSection !in sections && sections.isNotEmpty()) {
         selectedSection = sections.first()
     }
 
-    var selectedSubject by remember { mutableStateOf("Physics") }
-    var showCustomSubjectInput by remember { mutableStateOf(false) }
-    var customSubjectInput by remember { mutableStateOf("") }
+    var selectedSubject by rememberSaveable { mutableStateOf("Physics") }
+    var showCustomSubjectInput by rememberSaveable { mutableStateOf(false) }
+    var customSubjectInput by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(isFullScreenTable) {
+        onFullScreenChange(isFullScreenTable)
+    }
 
     BackHandler {
-        if (currentStep > 1) {
-            currentStep -= 1
-        } else {
-            onBack()
+        when {
+            isFullScreenTable -> isFullScreenTable = false
+            currentStep > 1 -> currentStep -= 1
+            else -> onBack()
         }
     }
 
     val activeSubjectName = if (showCustomSubjectInput) customSubjectInput.trim() else selectedSubject
 
-    val activeSheetId = remember(selectedYear, selectedGrade, selectedSection, activeSubjectName, teacher.id) {
+    val activeSheetId = remember(selectedYear, selectedSemester, selectedGrade, selectedSection, activeSubjectName, teacher.id) {
         AcademicArchiveHelper.buildSubjectSheetId(
             academicYear = selectedYear,
             grade = selectedGrade,
             section = selectedSection,
             subjectName = activeSubjectName.ifBlank { "subject" },
-            teacherId = teacher.id
+            teacherId = teacher.id,
+            semester = selectedSemester
         )
     }
 
@@ -153,19 +173,41 @@ fun SubjectTeacherDashboardScreen(
     val isLocked = existingSavedSheet?.isLocked == true
 
     val rowsState = remember { mutableStateListOf<SubjectStudentRow>() }
+    var loadedSheetKey by rememberSaveable { mutableStateOf("") }
+    var savedRowsJson by rememberSaveable { mutableStateOf("") }
+    var rowsEditTick by remember { mutableIntStateOf(0) }
 
-    // Load saved rows or fresh 7 blank rows when switching Year / Grade / Section / Subject
+    LaunchedEffect(rowsEditTick) {
+        if (rowsEditTick > 0) {
+            delay(220L)
+            savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+        }
+    }
+
+    // Load saved rows (or 5 blank rows) when switching Year / Grade / Section / Subject; restore unsaved edits on rotation
     LaunchedEffect(activeSheetId, existingSavedSheet?.updatedAt) {
-        rowsState.clear()
-        if (existingSavedSheet != null) {
-            val parsed = AcademicArchiveHelper.deserializeSubjectRows(existingSavedSheet.rowsJson)
-            if (parsed.isNotEmpty()) {
-                rowsState.addAll(parsed)
+        val targetKey = "$activeSheetId|${existingSavedSheet?.updatedAt ?: 0L}"
+        if (loadedSheetKey != targetKey) {
+            rowsState.clear()
+            if (existingSavedSheet != null) {
+                val parsed = AcademicArchiveHelper.deserializeSubjectRows(existingSavedSheet.rowsJson)
+                if (parsed.isNotEmpty()) {
+                    rowsState.addAll(parsed)
+                } else {
+                    rowsState.addAll(AcademicArchiveHelper.createEmptySubjectRows(5))
+                }
             } else {
-                rowsState.addAll(AcademicArchiveHelper.createEmptySubjectRows(7))
+                rowsState.addAll(AcademicArchiveHelper.createEmptySubjectRows(5))
             }
-        } else {
-            rowsState.addAll(AcademicArchiveHelper.createEmptySubjectRows(7))
+            savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+            loadedSheetKey = targetKey
+        } else if (rowsState.isEmpty() && savedRowsJson.isNotBlank()) {
+            val restored = AcademicArchiveHelper.deserializeSubjectRows(savedRowsJson)
+            if (restored.isNotEmpty()) {
+                rowsState.addAll(restored)
+            } else {
+                rowsState.addAll(AcademicArchiveHelper.createEmptySubjectRows(5))
+            }
         }
     }
 
@@ -175,7 +217,110 @@ fun SubjectTeacherDashboardScreen(
         teacherSheets.filter { it.isPublished }
     }
 
+    val classStudents by remember(selectedGrade, selectedSection) {
+        studentsForSectionFlow(selectedGrade, selectedSection)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val importRosterIntoRows: () -> Unit = {
+        if (!isLocked && classStudents.isNotEmpty()) {
+            val existingNames = rowsState.map { it.studentName.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+            val nonBlankRows = rowsState.filter {
+                it.studentName.isNotBlank() || it.test1.isNotBlank() || it.test2.isNotBlank() ||
+                    it.groupAssign.isNotBlank() || it.test3.isNotBlank() || it.test4.isNotBlank() ||
+                    it.total40.isNotBlank() || it.final60.isNotBlank()
+            }
+            val merged = nonBlankRows.toMutableList()
+            classStudents.forEach { st ->
+                val clean = st.name.trim()
+                if (clean.isNotEmpty() && clean.lowercase() !in existingNames && merged.size < 120) {
+                    merged.add(SubjectStudentRow(rowNo = merged.size + 1, studentName = clean))
+                }
+            }
+            rowsState.clear()
+            if (merged.isEmpty()) {
+                rowsState.addAll(AcademicArchiveHelper.createEmptySubjectRows(5))
+            } else {
+                rowsState.addAll(merged.mapIndexed { idx, row -> row.copy(rowNo = idx + 1) })
+            }
+            savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+        }
+    }
+
+    val dashboardListState = rememberLazyListState()
+    val mainContentStateHolder = rememberSaveableStateHolder()
+
+    val semLabel = lang.pick(
+        AcademicArchiveHelper.semesterLabel(selectedSemester, amharic = true),
+        AcademicArchiveHelper.semesterLabel(selectedSemester, amharic = false)
+    )
+
+    if (isFullScreenTable) {
+        FullScreenSubjectSpreadsheet(
+            title = "$selectedYear ($semLabel) • ${selectedGrade}ኛ-$selectedSection • $activeSubjectName",
+            subtitle = teacher.teacherName,
+            rows = rowsState,
+            editable = !isLocked,
+            isLocked = isLocked,
+            isCloudBusy = isCloudBusy,
+            onAddRow = {
+                if (rowsState.size < 120) {
+                    rowsState.add(SubjectStudentRow(rowNo = rowsState.size + 1))
+                    savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+                }
+            },
+            onImportRoster = if (!isLocked && classStudents.isNotEmpty()) importRosterIntoRows else null,
+            rosterCount = classStudents.size,
+            onRowChange = { idx, updated ->
+                if (idx in rowsState.indices) {
+                    val prev = rowsState[idx]
+                    val scoresChanged = prev.test1 != updated.test1 ||
+                        prev.test2 != updated.test2 ||
+                        prev.groupAssign != updated.groupAssign ||
+                        prev.test3 != updated.test3 ||
+                        prev.test4 != updated.test4 ||
+                        prev.total40 != updated.total40 ||
+                        prev.final60 != updated.final60
+                    rowsState[idx] = if (scoresChanged) {
+                        AcademicArchiveHelper.recalculateSubjectRow(updated)
+                    } else {
+                        updated
+                    }
+                    rowsEditTick++
+                }
+            },
+            onRemoveRow = { idx ->
+                if (idx in rowsState.indices && rowsState.size > 1) {
+                    rowsState.removeAt(idx)
+                    savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+                }
+            },
+            onSaveDraft = {
+                savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+                onSaveDraft(
+                    selectedYear,
+                    selectedSemester,
+                    selectedGrade,
+                    selectedSection,
+                    activeSubjectName,
+                    rowsState.toList()
+                )
+            },
+            onPublish = {
+                savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+                showPublishConfirm = true
+            },
+            onBeforeRotate = {
+                savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+            },
+            onClose = {
+                savedRowsJson = AcademicArchiveHelper.serializeSubjectRows(rowsState)
+                isFullScreenTable = false
+            }
+        )
+    } else {
+        mainContentStateHolder.SaveableStateProvider("subject_teacher_main_content") {
     LazyColumn(
+        state = dashboardListState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("subject_teacher_dashboard_screen"),
@@ -256,10 +401,11 @@ fun SubjectTeacherDashboardScreen(
         item(key = "sub_step_progress") {
             val stepLabels = listOf(
                 1 to lang.pick("1. ዓ.ም", "1. Year"),
-                2 to lang.pick("2. ክፍል", "2. Grade"),
-                3 to lang.pick("3. ሴክሽን", "3. Sec"),
-                4 to lang.pick("4. ትምህርት", "4. Subj"),
-                5 to lang.pick("5. ሰንጠረዥ", "5. Sheet")
+                2 to lang.pick("2. ወሰን", "2. Sem"),
+                3 to lang.pick("3. ክፍል", "3. Grade"),
+                4 to lang.pick("4. ሴክሽን", "4. Sec"),
+                5 to lang.pick("5. ትምህርት", "5. Subj"),
+                6 to lang.pick("6. ሰንጠረዥ", "6. Sheet")
             )
             Card(
                 modifier = Modifier
@@ -281,7 +427,7 @@ fun SubjectTeacherDashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = lang.pick("ደረጃ $currentStep / 5", "Step $currentStep of 5"),
+                            text = lang.pick("ደረጃ $currentStep / 6", "Step $currentStep of 6"),
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 12.sp,
                             color = accent
@@ -311,7 +457,7 @@ fun SubjectTeacherDashboardScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         stepLabels.forEach { (stepNum, label) ->
                             val isActive = currentStep == stepNum
@@ -328,15 +474,16 @@ fun SubjectTeacherDashboardScreen(
                             }
                             val displayText = when {
                                 stepNum == 1 && isCompleted -> "✓ $selectedYear"
-                                stepNum == 2 && isCompleted -> "✓ ${selectedGrade}ኛ"
-                                stepNum == 3 && isCompleted -> "✓ $selectedSection"
-                                stepNum == 4 && isCompleted -> "✓ ${activeSubjectName.take(6)}"
+                                stepNum == 2 && isCompleted -> "✓ ${selectedSemester}ኛ"
+                                stepNum == 3 && isCompleted -> "✓ ${selectedGrade}ኛ"
+                                stepNum == 4 && isCompleted -> "✓ $selectedSection"
+                                stepNum == 5 && isCompleted -> "✓ ${activeSubjectName.take(5)}"
                                 else -> label
                             }
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .defaultMinSize(minHeight = 36.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable(enabled = isCompleted || isActive) {
                                         if (isCompleted) currentStep = stepNum
@@ -351,11 +498,11 @@ fun SubjectTeacherDashboardScreen(
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp)
                                 ) {
                                     Text(
                                         text = displayText,
-                                        fontSize = 10.sp,
+                                        fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = textColor,
                                         maxLines = 1,
@@ -369,8 +516,8 @@ fun SubjectTeacherDashboardScreen(
             }
         }
 
-        // 3. Active Step Wizard Content (Steps 1 -> 4 in AnimatedContent, Step 5 as LazyColumn items)
-        if (currentStep in 1..4) {
+        // 3. Active Step Wizard Content (Steps 1 -> 5 in AnimatedContent, Step 6 as LazyColumn items)
+        if (currentStep in 1..5) {
             item(key = "sub_step_content") {
                 AnimatedContent(
                     targetState = currentStep,
@@ -406,7 +553,7 @@ fun SubjectTeacherDashboardScreen(
                                     Text(
                                         text = lang.pick(
                                             "ውጤት ለማስገባት እባክዎ ከታች ከ2019–2030 አንዱን ይምረጡ፦",
-                                            "Please tap an academic year below to continue to Grade selection."
+                                            "Please tap an academic year below to continue to Semester selection."
                                         ),
                                         fontSize = 12.sp,
                                         color = SchoolMuted
@@ -464,12 +611,12 @@ fun SubjectTeacherDashboardScreen(
                             }
                         }
 
-                        // STEP 2: Grade (9 - 12)
+                        // STEP 2: Semester (1st / 2nd Semester)
                         2 -> {
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("sub_step_2_grade_card"),
+                                    .testTag("sub_step_2_semester_card"),
                                 shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, SchoolCardBorder)
@@ -482,8 +629,8 @@ fun SubjectTeacherDashboardScreen(
                                 ) {
                                     Text(
                                         text = lang.pick(
-                                            "ደረጃ 2፦ እባክዎ ክፍልዎን ይምረጡ (Grade 9 – 12)",
-                                            "Step 2: Please select your Grade (9 – 12)"
+                                            "ደረጃ 2፦ እባክዎ የትምህርት ወሰን (ሴሚስተር) ይምረጡ",
+                                            "Step 2: Please select the Semester"
                                         ),
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 15.sp,
@@ -491,8 +638,100 @@ fun SubjectTeacherDashboardScreen(
                                     )
                                     Text(
                                         text = lang.pick(
-                                            "ለ$selectedYear ዓ.ም እባክዎ የሚያስተምሩትን ክፍል ከታች ይምረጡ፦",
-                                            "For $selectedYear, please choose your class grade below:"
+                                            "ለ$selectedYear ዓ.ም እባክዎ 1ኛ ሴሚስተር ወይም 2ኛ ሴሚስተር ከታች ይምረጡ፦",
+                                            "For $selectedYear, please choose 1st Semester or 2nd Semester below:"
+                                        ),
+                                        fontSize = 12.sp,
+                                        color = SchoolMuted
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        AcademicArchiveHelper.SEMESTERS.forEach { sem ->
+                                            val semCount = publishedSheets.count {
+                                                it.academicYear == selectedYear &&
+                                                    AcademicArchiveHelper.normalizeSemester(it.semester) == sem
+                                            }
+                                            Surface(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .defaultMinSize(minHeight = 56.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable {
+                                                        selectedSemester = sem
+                                                        currentStep = 3
+                                                    }
+                                                    .testTag("sub_semester_chip_$sem"),
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(1.dp, SchoolCardBorder)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = lang.pick(
+                                                            AcademicArchiveHelper.semesterLabel(sem, amharic = true),
+                                                            AcademicArchiveHelper.semesterLabel(sem, amharic = false)
+                                                        ),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    if (semCount > 0) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = SchoolPrimary.copy(alpha = 0.12f)
+                                                        ) {
+                                                            Text(
+                                                                text = "$semCount",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = SchoolPrimary,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // STEP 3: Grade (9 - 12)
+                        3 -> {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("sub_step_3_grade_card"),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, SchoolCardBorder)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = lang.pick(
+                                            "ደረጃ 3፦ እባክዎ ክፍልዎን ይምረጡ (Grade 9 – 12)",
+                                            "Step 3: Please select your Grade (9 – 12)"
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 15.sp,
+                                        color = SchoolPrimary
+                                    )
+                                    Text(
+                                        text = lang.pick(
+                                            "ለ$selectedYear ዓ.ም • $semLabel እባክዎ የሚያስተምሩትን ክፍል ከታች ይምረጡ፦",
+                                            "For $selectedYear ($semLabel), please choose your class grade below:"
                                         ),
                                         fontSize = 12.sp,
                                         color = SchoolMuted
@@ -505,7 +744,9 @@ fun SubjectTeacherDashboardScreen(
                                             ) {
                                                 pair.forEach { g ->
                                                     val count = publishedSheets.count {
-                                                        it.academicYear == selectedYear && it.grade == g
+                                                        it.academicYear == selectedYear &&
+                                                            AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
+                                                            it.grade == g
                                                     }
                                                     Surface(
                                                         modifier = Modifier
@@ -521,7 +762,7 @@ fun SubjectTeacherDashboardScreen(
                                                                 if (selectedSection !in nextSecs && nextSecs.isNotEmpty()) {
                                                                     selectedSection = nextSecs.first()
                                                                 }
-                                                                currentStep = 3
+                                                                currentStep = 4
                                                             }
                                                             .testTag("sub_grade_chip_$g"),
                                                         shape = RoundedCornerShape(12.dp),
@@ -563,12 +804,12 @@ fun SubjectTeacherDashboardScreen(
                             }
                         }
 
-                        // STEP 3: Section (A - I)
-                        3 -> {
+                        // STEP 4: Section (A - I)
+                        4 -> {
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("sub_step_3_section_card"),
+                                    .testTag("sub_step_4_section_card"),
                                 shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, SchoolCardBorder)
@@ -581,8 +822,8 @@ fun SubjectTeacherDashboardScreen(
                                 ) {
                                     Text(
                                         text = lang.pick(
-                                            "ደረጃ 3፦ እባክዎ የሚፈልጉትን ሴክሽን ይምረጡ",
-                                            "Step 3: Please select the Section"
+                                            "ደረጃ 4፦ እባክዎ የሚፈልጉትን ሴክሽን ይምረጡ",
+                                            "Step 4: Please select the Section"
                                         ),
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 15.sp,
@@ -590,8 +831,8 @@ fun SubjectTeacherDashboardScreen(
                                     )
                                     Text(
                                         text = lang.pick(
-                                            "ለ${selectedGrade}ኛ ክፍል ($selectedYear ዓ.ም) እባክዎ ሴክሽንዎን ከታች ይምረጡ፦",
-                                            "For Grade $selectedGrade ($selectedYear), please select your section below:"
+                                            "ለ${selectedGrade}ኛ ክፍል ($selectedYear ዓ.ም • $semLabel) እባክዎ ሴክሽንዎን ከታች ይምረጡ፦",
+                                            "For Grade $selectedGrade ($selectedYear • $semLabel), please select your section below:"
                                         ),
                                         fontSize = 12.sp,
                                         color = SchoolMuted
@@ -603,7 +844,10 @@ fun SubjectTeacherDashboardScreen(
                                     ) {
                                         sections.forEach { sec ->
                                             val count = publishedSheets.count {
-                                                it.academicYear == selectedYear && it.grade == selectedGrade && it.section == sec
+                                                it.academicYear == selectedYear &&
+                                                    AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
+                                                    it.grade == selectedGrade &&
+                                                    it.section == sec
                                             }
                                             Surface(
                                                 modifier = Modifier
@@ -611,7 +855,7 @@ fun SubjectTeacherDashboardScreen(
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .clickable {
                                                         selectedSection = sec
-                                                        currentStep = 4
+                                                        currentStep = 5
                                                     }
                                                     .testTag("sub_section_chip_$sec"),
                                                 shape = RoundedCornerShape(12.dp),
@@ -645,12 +889,12 @@ fun SubjectTeacherDashboardScreen(
                             }
                         }
 
-                        // STEP 4: Subject Selection
+                        // STEP 5: Subject Selection
                         else -> {
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("sub_step_4_subject_card"),
+                                    .testTag("sub_step_5_subject_card"),
                                 shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, SchoolCardBorder)
@@ -663,8 +907,8 @@ fun SubjectTeacherDashboardScreen(
                                 ) {
                                     Text(
                                         text = lang.pick(
-                                            "ደረጃ 4፦ እባክዎ የትምህርት ዓይነትዎን ይምረጡ",
-                                            "Step 4: Please select your Subject"
+                                            "ደረጃ 5፦ እባክዎ የትምህርት ዓይነትዎን ይምረጡ",
+                                            "Step 5: Please select your Subject"
                                         ),
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 15.sp,
@@ -672,8 +916,8 @@ fun SubjectTeacherDashboardScreen(
                                     )
                                     Text(
                                         text = lang.pick(
-                                            "ለ$selectedYear • ${selectedGrade}ኛ-$selectedSection እባክዎ የሚያስተምሩትን የትምህርት ዓይነት ከታች ይምረጡ ወይም ይጻፉ፦",
-                                            "For $selectedYear Grade $selectedGrade-$selectedSection, please choose or enter your subject:"
+                                            "ለ$selectedYear ($semLabel) • ${selectedGrade}ኛ-$selectedSection እባክዎ የሚያስተምሩትን የትምህርት ዓይነት ከታች ይምረጡ ወይም ይጻፉ፦",
+                                            "For $selectedYear ($semLabel) Grade $selectedGrade-$selectedSection, please choose or enter your subject:"
                                         ),
                                         fontSize = 12.sp,
                                         color = SchoolMuted
@@ -686,18 +930,19 @@ fun SubjectTeacherDashboardScreen(
                                         AcademicArchiveHelper.DEFAULT_SUBJECTS.forEach { sub ->
                                             val alreadyPublished = publishedSheets.any {
                                                 it.academicYear == selectedYear &&
+                                                    AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
                                                     it.grade == selectedGrade &&
                                                     it.section == selectedSection &&
                                                     it.subjectName.equals(sub, ignoreCase = true)
                                             }
                                             Surface(
                                                 modifier = Modifier
-                                                    .defaultMinSize(minHeight = 46.dp)
+                                                    .defaultMinSize(minHeight = 48.dp)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .clickable {
                                                         showCustomSubjectInput = false
                                                         selectedSubject = sub
-                                                        currentStep = 5
+                                                        currentStep = 6
                                                     }
                                                     .testTag("sub_subject_chip_$sub"),
                                                 shape = RoundedCornerShape(12.dp),
@@ -721,7 +966,7 @@ fun SubjectTeacherDashboardScreen(
 
                                         Surface(
                                             modifier = Modifier
-                                                .defaultMinSize(minHeight = 46.dp)
+                                                .defaultMinSize(minHeight = 48.dp)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .clickable { showCustomSubjectInput = true }
                                                 .testTag("sub_subject_custom_chip"),
@@ -759,7 +1004,7 @@ fun SubjectTeacherDashboardScreen(
                                                 .testTag("sub_custom_subject_input")
                                         )
                                         Button(
-                                            onClick = { currentStep = 5 },
+                                            onClick = { currentStep = 6 },
                                             enabled = customSubjectInput.isNotBlank(),
                                             shape = RoundedCornerShape(12.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
@@ -783,161 +1028,161 @@ fun SubjectTeacherDashboardScreen(
                 }
             }
         } else {
-            // STEP 5: Dedicated LazyColumn items for Spreadsheet Status, Table, and Actions
-            item(key = "sub_step_5_status") {
-                Box(modifier = Modifier.fillMaxWidth().testTag("sub_step_5_sheet_container")) {
-                    if (isLocked) {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sub_sheet_locked_banner"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
-                            border = BorderStroke(1.dp, Color(0xFFD97706))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFB45309))
-                                Text(
-                                    text = lang.pick(
-                                        "🔒 የ$selectedYear ዓ.ም • ${selectedGrade}ኛ-$selectedSection ($activeSubjectName) ውጤት ለት/ቤት አስተዳዳሪ ተልኳል። አንዴ ከተላከ በኋላ ማስተካከልም ሆነ መሰረዝ አይቻልም (አስተዳዳሪው ብቻ መሰረዝ ይችላል)።",
-                                        "🔒 Published & Locked for $selectedYear Grade $selectedGrade-$selectedSection ($activeSubjectName). Only School Admin can delete archived records."
-                                    ),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF92400E)
-                                )
-                            }
-                        }
-                    } else {
+            // STEP 6: Clean Launch Card -> Opens Full-Screen Zoomable/Rotatable Spreadsheet
+            item(key = "sub_step_6_launcher") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sub_step_6_sheet_container"),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, if (isLocked) Color(0xFFD97706) else accent.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         Text(
                             text = lang.pick(
-                                "📋 ደረጃ 5፦ እባክዎ የተማሪዎችን ውጤት በሰንጠረዥ ያስገቡ ($selectedYear • ${selectedGrade}ኛ-$selectedSection • $activeSubjectName) — ጎን ለጎን ይሸብልሉ 👉",
-                                "📋 Step 5: Please enter grades in the sheet ($selectedYear • Grade $selectedGrade-$selectedSection • $activeSubjectName) — Scroll horizontally 👉"
+                                "📋 ደረጃ 6፦ $selectedYear ($semLabel) • ${selectedGrade}ኛ-$selectedSection • $activeSubjectName",
+                                "📋 Step 6: $selectedYear ($semLabel) • Grade $selectedGrade-$selectedSection • $activeSubjectName"
                             ),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
                             color = SchoolPrimary
                         )
-                    }
-                }
-            }
 
-            item(key = "sub_step_5_table") {
-                SubjectGradeSpreadsheetTable(
-                    rows = rowsState,
-                    editable = !isLocked,
-                    onRowChange = { idx, updated ->
-                        if (idx in rowsState.indices) {
-                            rowsState[idx] = AcademicArchiveHelper.recalculateSubjectRow(updated)
-                        }
-                    },
-                    onRemoveRow = { idx ->
-                        if (idx in rowsState.indices && rowsState.size > 1) {
-                            rowsState.removeAt(idx)
-                        }
-                    }
-                )
-            }
-
-            if (!isLocked) {
-                item(key = "sub_step_5_actions") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    rowsState.add(SubjectStudentRow(rowNo = rowsState.size + 1))
-                                },
+                        if (isLocked) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFFEF3C7),
+                                border = BorderStroke(1.dp, Color(0xFFD97706)),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("sub_add_student_row_btn"),
-                                shape = RoundedCornerShape(10.dp)
+                                    .fillMaxWidth()
+                                    .testTag("sub_sheet_locked_banner")
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(lang.pick("➕ ተማሪ ጨምር", "+ Add Row"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFB45309))
+                                    Text(
+                                        text = lang.pick(
+                                            "🔒 ውጤቱ ለት/ቤት አስተዳዳሪ ተልኳል። ከዚህ በኋላ ማስተካከል አይቻልም (አስተዳዳሪው ብቻ መሰረዝ ይችላል)።",
+                                            "🔒 Published & Locked. Only School Admin can delete archived records."
+                                        ),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF92400E)
+                                    )
+                                }
                             }
+                        } else {
+                            Text(
+                                text = lang.pick(
+                                    "ሰንጠረዡ ከ1 እስከ 5 ተማሪዎች ተዘጋጅቷል (${rowsState.size} ረድፎች)። ወደ ሙሉ ሰንጠረዥ ገብተው 'ተማሪ ጨምር' እያሉ፣ ስክሪኑን እያዞሩና ዞም እያደረጉ ውጤቱን መሙላት ይችላሉ።",
+                                    "Ready with ${rowsState.size} rows. Open Full-Screen Sheet to add rows, rotate screen, zoom, and enter scores comfortably."
+                                ),
+                                fontSize = 12.sp,
+                                color = SchoolMuted,
+                                lineHeight = 17.sp
+                            )
+                        }
 
+                        if (!isLocked && classStudents.isNotEmpty()) {
                             OutlinedButton(
-                                onClick = {
-                                    val target = 70
-                                    if (rowsState.size < target) {
-                                        val start = rowsState.size + 1
-                                        for (i in start..target) {
-                                            rowsState.add(SubjectStudentRow(rowNo = i))
-                                        }
-                                    }
-                                },
-                                enabled = rowsState.size < 70,
+                                onClick = importRosterIntoRows,
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("sub_fill_70_rows_btn"),
-                                shape = RoundedCornerShape(10.dp)
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("sub_import_roster_btn")
                             ) {
-                                Icon(Icons.Default.TableRows, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(Icons.Default.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (rowsState.size >= 70) "70/70 ረድፍ" else "1–70 ረድፍ አዘጋጅ",
-                                    fontSize = 12.sp,
+                                    text = lang.pick(
+                                        "ከተማሪዎች ዝርዝር አስገባ (${classStudents.size})",
+                                        "Import Class Roster (${classStudents.size})"
+                                    ),
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Button(
+                            onClick = { isFullScreenTable = true },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("sub_enter_table_btn")
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    onSaveDraft(
-                                        selectedYear,
-                                        selectedGrade,
-                                        selectedSection,
-                                        activeSubjectName,
-                                        rowsState.toList()
-                                    )
-                                },
-                                enabled = !isCloudBusy,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("sub_save_draft_btn"),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(lang.pick("💾 ረቂቅ አስቀምጥ", "Save Draft"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-
-                            Button(
-                                onClick = { showPublishConfirm = true },
-                                enabled = !isCloudBusy,
-                                modifier = Modifier
-                                    .weight(1.25f)
-                                    .height(48.dp)
-                                    .testTag("sub_publish_btn"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = SchoolSuccess)
-                            ) {
-                                if (isCloudBusy) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                                    Spacer(modifier = Modifier.width(6.dp))
+                            Icon(Icons.Default.TableRows, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isLocked) {
+                                    lang.pick("📊 ሙሉ ሰንጠረዥ እይ (Full Screen)", "📊 Open Full-Screen Sheet")
                                 } else {
-                                    Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    lang.pick("📊 ወደ ሰንጠረዥ ግባ (በሰንጠረዥ ስራ)", "📊 Open Full-Screen Sheet")
+                                },
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+
+                        if (!isLocked) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onSaveDraft(
+                                            selectedYear,
+                                            selectedSemester,
+                                            selectedGrade,
+                                            selectedSection,
+                                            activeSubjectName,
+                                            rowsState.toList()
+                                        )
+                                    },
+                                    enabled = !isCloudBusy,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("sub_save_draft_btn"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(lang.pick("💾 ረቂቅ አስቀምጥ", "Save Draft"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
-                                Text(lang.pick("🚀 ፐብሊሽ / ፖስት", "Publish & Lock"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+
+                                Button(
+                                    onClick = { showPublishConfirm = true },
+                                    enabled = !isCloudBusy,
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .height(48.dp)
+                                        .testTag("sub_publish_btn"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SchoolSuccess)
+                                ) {
+                                    if (isCloudBusy) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    } else {
+                                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Text(lang.pick("🚀 ፐብሊሽ / ፖስት", "Publish & Lock"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -963,11 +1208,16 @@ fun SubjectTeacherDashboardScreen(
                 val count = remember(sheet.rowsJson) {
                     AcademicArchiveHelper.deserializeSubjectRows(sheet.rowsJson).size
                 }
+                val sheetSemLabel = lang.pick(
+                    AcademicArchiveHelper.semesterLabel(sheet.semester, amharic = true),
+                    AcademicArchiveHelper.semesterLabel(sheet.semester, amharic = false)
+                )
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
                             selectedYear = sheet.academicYear
+                            selectedSemester = AcademicArchiveHelper.normalizeSemester(sheet.semester)
                             selectedGrade = sheet.grade
                             selectedSection = sheet.section
                             if (sheet.subjectName in AcademicArchiveHelper.DEFAULT_SUBJECTS) {
@@ -977,7 +1227,7 @@ fun SubjectTeacherDashboardScreen(
                                 showCustomSubjectInput = true
                                 customSubjectInput = sheet.subjectName
                             }
-                            currentStep = 5
+                            currentStep = 6
                         },
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -992,7 +1242,7 @@ fun SubjectTeacherDashboardScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "🔒 ${sheet.academicYear} • ${sheet.grade}ኛ-${sheet.section} • ${sheet.subjectName}",
+                                text = "🔒 ${sheet.academicYear} ($sheetSemLabel) • ${sheet.grade}ኛ-${sheet.section} • ${sheet.subjectName}",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = SchoolPrimary
@@ -1014,6 +1264,8 @@ fun SubjectTeacherDashboardScreen(
             }
         }
     }
+        }
+    }
 
     if (showPublishConfirm) {
         AlertDialog(
@@ -1028,8 +1280,8 @@ fun SubjectTeacherDashboardScreen(
             text = {
                 Text(
                     text = lang.pick(
-                        "የ$selectedYear ዓ.ም • ${selectedGrade}ኛ-$selectedSection • $activeSubjectName ውጤት በመምህር '${teacher.teacherName}' ስም ወደ ቋሚ መዝገብ ይላካል።\n\n⚠️ አንዴ ከላኩት በኋላ እርስዎ መቀየርም ሆነ መሰረዝ አይችሉም (አስተዳዳሪው ብቻ መሰረዝ ይችላል)።",
-                        "This will permanently publish $selectedYear Grade $selectedGrade-$selectedSection ($activeSubjectName) under ${teacher.teacherName} and lock further edits."
+                        "የ$selectedYear ዓ.ም • $semLabel • ${selectedGrade}ኛ-$selectedSection • $activeSubjectName ውጤት በመምህር '${teacher.teacherName}' ስም ወደ ቋሚ መዝገብ ይላካል።\n\n⚠️ አንዴ ከላኩት በኋላ እርስዎ መቀየርም ሆነ መሰረዝ አይችሉም (አስተዳዳሪው ብቻ መሰረዝ ይችላል)።",
+                        "This will permanently publish $selectedYear ($semLabel) Grade $selectedGrade-$selectedSection ($activeSubjectName) under ${teacher.teacherName} and lock further edits."
                     ),
                     fontSize = 13.sp
                 )
@@ -1040,6 +1292,7 @@ fun SubjectTeacherDashboardScreen(
                         showPublishConfirm = false
                         onPublishSheet(
                             selectedYear,
+                            selectedSemester,
                             selectedGrade,
                             selectedSection,
                             activeSubjectName,

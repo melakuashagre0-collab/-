@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -121,10 +122,13 @@ import com.example.ui.UploadProgressState
 import com.example.ui.AnnouncementUploadProgressState
 import com.example.util.PdfHelper
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,6 +144,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.AcademicArchiveHelper
 import com.example.data.local.TeacherAuthHelper
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
@@ -153,6 +158,8 @@ import com.example.data.model.SubjectTeacherEntity
 import com.example.data.model.TeacherSectionCodeEntity
 import com.example.data.model.TextbookEntity
 import com.example.notification.FcmHelper
+import com.example.ui.components.FullScreenHomeroomSpreadsheet
+import com.example.ui.components.FullScreenSubjectSpreadsheet
 import com.example.ui.theme.SchoolCardBorder
 import com.example.ui.theme.SchoolError
 import com.example.ui.theme.SchoolGold
@@ -226,17 +233,32 @@ fun AdminDashboardScreen(
     onUploadAllToCloud: () -> Unit,
     onTestNotification: () -> Unit,
     onLogout: () -> Unit,
+    onFullScreenChange: (Boolean) -> Unit = {},
     onBack: () -> Unit
 ) {
-    var activeSection by remember { mutableStateOf(AdminSection.MENU) }
+    var activeSection by rememberSaveable { mutableStateOf(AdminSection.MENU) }
+    var fullScreenSubjectSheetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var fullScreenHomeroomSheetId by rememberSaveable { mutableStateOf<String?>(null) }
     var showDeleteSampleDialog by remember { mutableStateOf(false) }
     var showClearAllDialog by remember { mutableStateOf(false) }
 
+    val fullScreenSubSheet = remember(subjectArchiveSheets, fullScreenSubjectSheetId) {
+        fullScreenSubjectSheetId?.let { id -> subjectArchiveSheets.firstOrNull { it.id == id } }
+    }
+    val fullScreenHrSheet = remember(homeroomArchiveSheets, fullScreenHomeroomSheetId) {
+        fullScreenHomeroomSheetId?.let { id -> homeroomArchiveSheets.firstOrNull { it.id == id } }
+    }
+
+    LaunchedEffect(fullScreenSubSheet, fullScreenHrSheet) {
+        onFullScreenChange(fullScreenSubSheet != null || fullScreenHrSheet != null)
+    }
+
     BackHandler {
-        if (activeSection != AdminSection.MENU) {
-            activeSection = AdminSection.MENU
-        } else {
-            onBack()
+        when {
+            fullScreenSubjectSheetId != null -> fullScreenSubjectSheetId = null
+            fullScreenHomeroomSheetId != null -> fullScreenHomeroomSheetId = null
+            activeSection != AdminSection.MENU -> activeSection = AdminSection.MENU
+            else -> onBack()
         }
     }
 
@@ -469,7 +491,41 @@ fun AdminDashboardScreen(
         }
     }
 
+    val dashboardListState = rememberLazyListState()
+    val mainContentStateHolder = rememberSaveableStateHolder()
+
+    if (fullScreenSubSheet != null) {
+        val parsedRows = remember(fullScreenSubSheet.rowsJson) {
+            AcademicArchiveHelper.deserializeSubjectRows(fullScreenSubSheet.rowsJson)
+        }
+        FullScreenSubjectSpreadsheet(
+            title = "${fullScreenSubSheet.academicYear} (${AcademicArchiveHelper.semesterLabel(fullScreenSubSheet.semester)}) • ${fullScreenSubSheet.grade}ኛ-${fullScreenSubSheet.section} • ${fullScreenSubSheet.subjectName}",
+            subtitle = "መምህር፦ ${fullScreenSubSheet.teacherName} (${fullScreenSubSheet.teacherCode})",
+            rows = parsedRows,
+            editable = false,
+            isLocked = true,
+            onClose = { fullScreenSubjectSheetId = null }
+        )
+    } else if (fullScreenHrSheet != null) {
+        val subjects = remember(fullScreenHrSheet.subjectsJson) {
+            AcademicArchiveHelper.deserializeSubjects(fullScreenHrSheet.subjectsJson)
+        }
+        val rows = remember(fullScreenHrSheet.rowsJson) {
+            AcademicArchiveHelper.deserializeHomeroomRows(fullScreenHrSheet.rowsJson)
+        }
+        FullScreenHomeroomSpreadsheet(
+            title = "${fullScreenHrSheet.academicYear} (${AcademicArchiveHelper.semesterLabel(fullScreenHrSheet.semester)}) • ${fullScreenHrSheet.grade}ኛ-${fullScreenHrSheet.section} የስም ጠሪ ማጠቃለያ",
+            subtitle = "ቋሚ የት/ቤት መዝገብ",
+            subjects = subjects,
+            rows = rows,
+            editable = false,
+            isLocked = true,
+            onClose = { fullScreenHomeroomSheetId = null }
+        )
+    } else {
+        mainContentStateHolder.SaveableStateProvider("admin_main_content") {
     LazyColumn(
+        state = dashboardListState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("admin_dashboard_screen"),
@@ -2779,6 +2835,8 @@ fun AdminDashboardScreen(
                     subjectSheets = subjectArchiveSheets,
                     homeroomSheets = homeroomArchiveSheets,
                     dynamicSectionsByGrade = dynamicSectionsByGrade,
+                    onOpenFullScreenSubject = { sheet -> fullScreenSubjectSheetId = sheet.id },
+                    onOpenFullScreenHomeroom = { sheet -> fullScreenHomeroomSheetId = sheet.id },
                     onDeleteSubjectSheet = onDeleteSubjectArchiveSheet,
                     onDeleteHomeroomSheet = onDeleteHomeroomArchiveSheet
                 )
@@ -3026,6 +3084,8 @@ fun AdminDashboardScreen(
                     fontWeight = FontWeight.Medium
                 )
             }
+        }
+    }
         }
     }
 

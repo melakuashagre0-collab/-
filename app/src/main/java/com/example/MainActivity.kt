@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -82,12 +83,13 @@ class MainActivity : ComponentActivity() {
                 com.example.ui.theme.ThemeMode.DARK -> true
             }
 
-            // Ensure status bar icons (clock, battery, Wi-Fi) are clearly visible with white/light icons over the rich school blue/dark header
-            androidx.compose.runtime.DisposableEffect(isDarkTheme) {
+            var isFullScreenSpreadsheet by rememberSaveable { mutableStateOf(false) }
+
+            // Ensure status bar icons remain legible in both normal TopBar mode and Full-Screen Spreadsheet mode
+            androidx.compose.runtime.DisposableEffect(isDarkTheme, isFullScreenSpreadsheet) {
                 val window = this@MainActivity.window
                 val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-                // TopBar is dark blue (SchoolPrimary/gradient) in both themes, so status bar icons should be light (white)
-                insetsController.isAppearanceLightStatusBars = false
+                insetsController.isAppearanceLightStatusBars = isFullScreenSpreadsheet && !isDarkTheme
                 onDispose {}
             }
 
@@ -96,7 +98,9 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     themeMode = themeMode,
                     appLanguage = appLanguage,
-                    isDarkTheme = isDarkTheme
+                    isDarkTheme = isDarkTheme,
+                    isFullScreenSpreadsheet = isFullScreenSpreadsheet,
+                    onFullScreenSpreadsheetChange = { isFullScreenSpreadsheet = it }
                 )
             }
         }
@@ -144,13 +148,24 @@ fun MainAppContent(
     viewModel: SchoolViewModel,
     themeMode: com.example.ui.theme.ThemeMode,
     appLanguage: com.example.ui.theme.AppLanguage,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    isFullScreenSpreadsheet: Boolean = false,
+    onFullScreenSpreadsheetChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
     val isAdminLoggedIn by viewModel.isAdminLoggedIn.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+
+    val currentRouteKey = currentScreen::class.qualifiedName ?: ""
+    var lastRouteKey by rememberSaveable { mutableStateOf(currentRouteKey) }
+    if (lastRouteKey != currentRouteKey) {
+        lastRouteKey = currentRouteKey
+        if (isFullScreenSpreadsheet) {
+            onFullScreenSpreadsheetChange(false)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     var isTransitionSettling by remember { mutableStateOf(false) }
@@ -277,30 +292,36 @@ fun MainAppContent(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            SchoolTopBar(
-                title = topBarTitle,
-                subtitle = topBarSubtitle,
-                isOnline = isOnline,
-                isSyncing = isSyncing,
-                showBackButton = showBackButton,
-                isAdmin = isAdminLoggedIn,
-                isDarkTheme = isDarkTheme,
-                themeMode = themeMode,
-                appLanguage = appLanguage,
-                onBackClick = { viewModel.goBackFromUi() },
-                onRefreshClick = { viewModel.syncData(context, forceSyncStudents = true) },
-                onNotificationClick = { viewModel.testInstantNotification(context) },
-                onThemeSelect = { viewModel.setThemeMode(it) },
-                onLanguageSelect = { viewModel.setAppLanguage(it) }
-            )
+            if (!isFullScreenSpreadsheet) {
+                SchoolTopBar(
+                    title = topBarTitle,
+                    subtitle = topBarSubtitle,
+                    isOnline = isOnline,
+                    isSyncing = isSyncing,
+                    showBackButton = showBackButton,
+                    isAdmin = isAdminLoggedIn,
+                    isDarkTheme = isDarkTheme,
+                    themeMode = themeMode,
+                    appLanguage = appLanguage,
+                    onBackClick = { viewModel.goBackFromUi() },
+                    onRefreshClick = { viewModel.syncData(context, forceSyncStudents = true) },
+                    onNotificationClick = { viewModel.testInstantNotification(context) },
+                    onThemeSelect = { viewModel.setThemeMode(it) },
+                    onLanguageSelect = { viewModel.setAppLanguage(it) }
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
+                .then(
+                    if (isFullScreenSpreadsheet) Modifier
+                    else Modifier
+                        .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
+                )
                 .background(MaterialTheme.colorScheme.background)
         ) {
             when (val screen = currentScreen) {
@@ -596,22 +617,24 @@ fun MainAppContent(
                         isCloudBusy = isResultsCloudBusy,
                         archiveSheets = archiveSheets,
                         isArchiveCloudBusy = isArchiveCloudBusy,
-                        onSaveArchiveDraft = { year, subjects, rows ->
+                        onSaveArchiveDraft = { year, semester, subjects, rows ->
                             viewModel.saveHomeroomArchiveDraft(
                                 academicYear = year,
                                 grade = screen.grade,
                                 section = screen.section,
                                 subjects = subjects,
-                                rows = rows
+                                rows = rows,
+                                semester = semester
                             )
                         },
-                        onPublishArchiveSheet = { year, subjects, rows ->
+                        onPublishArchiveSheet = { year, semester, subjects, rows ->
                             viewModel.publishHomeroomArchiveSheet(
                                 academicYear = year,
                                 grade = screen.grade,
                                 section = screen.section,
                                 subjects = subjects,
-                                rows = rows
+                                rows = rows,
+                                semester = semester
                             )
                         },
                         onGenerateNextCode = { viewModel.generateNextUniqueStudentCode(screen.grade, screen.section) },
@@ -637,6 +660,7 @@ fun MainAppContent(
                             viewModel.changeTeacherSectionCode(screen.grade, screen.section, newCode, onDone)
                         },
                         onLogoutTeacher = { viewModel.logoutTeacher() },
+                        onFullScreenChange = onFullScreenSpreadsheetChange,
                         onBack = { viewModel.goBackFromUi() }
                     )
                 }
@@ -682,18 +706,20 @@ fun MainAppContent(
                         teacher = activeTeacher,
                         teacherSheets = teacherSheets,
                         dynamicSectionsByGrade = dynamicSectionsByGrade,
+                        studentsForSectionFlow = { g, s -> viewModel.studentsForSectionFlow(g, s) },
                         isCloudBusy = isArchiveCloudBusy,
-                        onSaveDraft = { year, grade, section, subject, rows ->
+                        onSaveDraft = { year, semester, grade, section, subject, rows ->
                             viewModel.saveSubjectGradeSheetDraft(
                                 academicYear = year,
                                 grade = grade,
                                 section = section,
                                 subjectName = subject,
                                 teacher = activeTeacher,
-                                rows = rows
+                                rows = rows,
+                                semester = semester
                             )
                         },
-                        onPublishSheet = { year, grade, section, subject, rows, onPublished ->
+                        onPublishSheet = { year, semester, grade, section, subject, rows, onPublished ->
                             viewModel.publishSubjectGradeSheet(
                                 academicYear = year,
                                 grade = grade,
@@ -701,10 +727,12 @@ fun MainAppContent(
                                 subjectName = subject,
                                 teacher = activeTeacher,
                                 rows = rows,
+                                semester = semester,
                                 onPublished = onPublished
                             )
                         },
                         onLogout = { viewModel.logoutSubjectTeacher() },
+                        onFullScreenChange = onFullScreenSpreadsheetChange,
                         onBack = { viewModel.goBackFromUi() }
                     )
                 }
@@ -802,6 +830,7 @@ fun MainAppContent(
                         onUploadAllToCloud = { viewModel.uploadAllToCloud() },
                         onTestNotification = { viewModel.testInstantNotification(context) },
                         onLogout = { viewModel.logout() },
+                        onFullScreenChange = onFullScreenSpreadsheetChange,
                         onBack = { viewModel.goBackFromUi() }
                     )
                 }

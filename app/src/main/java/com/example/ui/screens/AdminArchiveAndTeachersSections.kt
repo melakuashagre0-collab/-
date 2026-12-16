@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -329,25 +331,28 @@ fun AdminAcademicArchiveContent(
     subjectSheets: List<SubjectGradeSheetEntity>,
     homeroomSheets: List<HomeroomArchiveSheetEntity>,
     dynamicSectionsByGrade: Map<String, List<String>> = emptyMap(),
+    onOpenFullScreenSubject: (SubjectGradeSheetEntity) -> Unit = {},
+    onOpenFullScreenHomeroom: (HomeroomArchiveSheetEntity) -> Unit = {},
     onDeleteSubjectSheet: (SubjectGradeSheetEntity) -> Unit,
     onDeleteHomeroomSheet: (HomeroomArchiveSheetEntity) -> Unit
 ) {
-    // Step 1 = Year (2019..2030), 2 = Grade (9..12), 3 = Section (A..I), 4 = Archived Files
-    var archiveStep by remember { mutableIntStateOf(1) }
+    // Step 1 = Year (2019..2030), 2 = Semester (1/2), 3 = Grade (9..12), 4 = Section (A..I), 5 = Archived Files
+    var archiveStep by rememberSaveable { mutableIntStateOf(1) }
 
-    var selectedYear by remember { mutableStateOf("2019") }
-    var selectedGrade by remember { mutableStateOf("9") }
+    var selectedYear by rememberSaveable { mutableStateOf("2019") }
+    var selectedSemester by rememberSaveable { mutableStateOf("1") }
+    var selectedGrade by rememberSaveable { mutableStateOf("9") }
     val sections = remember(selectedGrade, dynamicSectionsByGrade) {
         TeacherAuthHelper.sectionsForGrade(selectedGrade, dynamicSectionsByGrade[selectedGrade].orEmpty())
     }
-    var selectedSection by remember { mutableStateOf("A") }
+    var selectedSection by rememberSaveable { mutableStateOf("A") }
     if (selectedSection !in sections && sections.isNotEmpty()) {
         selectedSection = sections.first()
     }
 
     // 0 = Subject Teachers (መምህራን የለቀቁት), 1 = Homeroom Teachers (ስም ጠሪ የለቀቁት)
-    var sourceTab by remember { mutableIntStateOf(0) }
-    var expandedSubjectSheetId by remember { mutableStateOf<String?>(null) }
+    var sourceTab by rememberSaveable { mutableIntStateOf(0) }
+    var expandedSubjectSheetId by rememberSaveable { mutableStateOf<String?>(null) }
 
     var subjectSheetToDelete by remember { mutableStateOf<SubjectGradeSheetEntity?>(null) }
     var homeroomSheetToDelete by remember { mutableStateOf<HomeroomArchiveSheetEntity?>(null) }
@@ -367,23 +372,27 @@ fun AdminAcademicArchiveContent(
         }
     }
 
-    val filteredSubjectSheets = remember(subjectSheets, selectedYear, selectedGrade, selectedSection) {
+    val filteredSubjectSheets = remember(subjectSheets, selectedYear, selectedSemester, selectedGrade, selectedSection) {
         subjectSheets.filter {
             it.isPublished &&
                 it.academicYear == selectedYear &&
+                AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
                 it.grade.trim() == selectedGrade &&
                 it.section.trim().uppercase() == selectedSection
         }
     }
 
-    val filteredHomeroomSheet = remember(homeroomSheets, selectedYear, selectedGrade, selectedSection) {
+    val filteredHomeroomSheet = remember(homeroomSheets, selectedYear, selectedSemester, selectedGrade, selectedSection) {
         homeroomSheets.firstOrNull {
             it.isPublished &&
                 it.academicYear == selectedYear &&
+                AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
                 it.grade.trim() == selectedGrade &&
                 it.section.trim().uppercase() == selectedSection
         }
     }
+
+    val semLabel = AcademicArchiveHelper.semesterLabel(selectedSemester)
 
     Column(
         modifier = Modifier
@@ -398,7 +407,7 @@ fun AdminAcademicArchiveContent(
             color = Color(0xFF7C3AED)
         )
         Text(
-            text = "የተማሪዎችን ዝርዝር ቢቀይሩ ወይም አፑ Update ቢደረግም በየዓመተ ምህረቱ የተላኩ ፋይሎች በቋሚነት እዚህ ይቀመጣሉ።",
+            text = "የተማሪዎችን ዝርዝር ቢቀይሩ ወይም አፑ Update ቢደረግም በየዓመተ ምህረቱ እና በየሴሚስተሩ የተላኩ ፋይሎች በቋሚነት እዚህ ይቀመጣሉ።",
             fontSize = 12.sp,
             color = SchoolMuted,
             lineHeight = 17.sp
@@ -407,9 +416,10 @@ fun AdminAcademicArchiveContent(
         // Step-by-Step Progress Bar & Breadcrumb
         val stepLabels = listOf(
             1 to "1. ዓ.ም",
-            2 to "2. ክፍል",
-            3 to "3. ሴክሽን",
-            4 to "4. ፋይሎች"
+            2 to "2. ወሰን",
+            3 to "3. ክፍል",
+            4 to "4. ሴክሽን",
+            5 to "5. ፋይሎች"
         )
         Card(
             modifier = Modifier
@@ -431,7 +441,7 @@ fun AdminAcademicArchiveContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "ደረጃ $archiveStep / 4",
+                        text = "ደረጃ $archiveStep / 5",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 12.sp,
                         color = Color(0xFF7C3AED)
@@ -471,14 +481,15 @@ fun AdminAcademicArchiveContent(
                         val isCompleted = archiveStep > stepNum
                         val displayText = when {
                             stepNum == 1 && isCompleted -> "✓ $selectedYear"
-                            stepNum == 2 && isCompleted -> "✓ ${selectedGrade}ኛ"
-                            stepNum == 3 && isCompleted -> "✓ $selectedSection"
+                            stepNum == 2 && isCompleted -> "✓ ${selectedSemester}ኛ"
+                            stepNum == 3 && isCompleted -> "✓ ${selectedGrade}ኛ"
+                            stepNum == 4 && isCompleted -> "✓ $selectedSection"
                             else -> label
                         }
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = 36.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(enabled = isCompleted) {
                                     archiveStep = stepNum
@@ -610,12 +621,12 @@ fun AdminAcademicArchiveContent(
                     }
                 }
 
-                // Step 2: Select Grade (9 - 12)
+                // Step 2: Select Semester (1st / 2nd Semester)
                 2 -> {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("archive_step_2_grade_card"),
+                            .testTag("archive_step_2_semester_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, SchoolCardBorder)
@@ -627,13 +638,102 @@ fun AdminAcademicArchiveContent(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "ደረጃ 2፦ እባክዎ ማየት የሚፈልጉትን ክፍል ይምረጡ (Grade 9 – 12)",
+                                text = "ደረጃ 2፦ እባክዎ የትምህርት ወሰን (ሴሚስተር) ይምረጡ",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.sp,
                                 color = SchoolPrimary
                             )
                             Text(
-                                text = "ለ$selectedYear ዓ.ም እባክዎ ማየት የሚፈልጉትን ክፍል ከታች ይምረጡ፦",
+                                text = "ለ$selectedYear ዓ.ም እባክዎ 1ኛ ሴሚስተር ወይም 2ኛ ሴሚስተር ከታች ይምረጡ፦",
+                                fontSize = 12.sp,
+                                color = SchoolMuted
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AcademicArchiveHelper.SEMESTERS.forEach { sem ->
+                                    val semCount = subjectSheets.count {
+                                        it.isPublished &&
+                                            it.academicYear == selectedYear &&
+                                            AcademicArchiveHelper.normalizeSemester(it.semester) == sem
+                                    } + homeroomSheets.count {
+                                        it.isPublished &&
+                                            it.academicYear == selectedYear &&
+                                            AcademicArchiveHelper.normalizeSemester(it.semester) == sem
+                                    }
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 54.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                selectedSemester = sem
+                                                expandedSubjectSheetId = null
+                                                archiveStep = 3
+                                            }
+                                            .testTag("archive_semester_chip_$sem"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, SchoolCardBorder)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = AcademicArchiveHelper.semesterLabel(sem),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (semCount > 0) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = SchoolPrimary.copy(alpha = 0.12f)
+                                                ) {
+                                                    Text(
+                                                        text = "$semCount",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = SchoolPrimary,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Step 3: Select Grade (9 - 12)
+                3 -> {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("archive_step_3_grade_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, SchoolCardBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "ደረጃ 3፦ እባክዎ ማየት የሚፈልጉትን ክፍል ይምረጡ (Grade 9 – 12)",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.sp,
+                                color = SchoolPrimary
+                            )
+                            Text(
+                                text = "ለ$selectedYear ዓ.ም • $semLabel እባክዎ ማየት የሚፈልጉትን ክፍል ከታች ይምረጡ፦",
                                 fontSize = 12.sp,
                                 color = SchoolMuted
                             )
@@ -645,9 +745,15 @@ fun AdminAcademicArchiveContent(
                                     ) {
                                         pair.forEach { g ->
                                             val gradeCount = subjectSheets.count {
-                                                it.isPublished && it.academicYear == selectedYear && it.grade.trim() == g
+                                                it.isPublished &&
+                                                    it.academicYear == selectedYear &&
+                                                    AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
+                                                    it.grade.trim() == g
                                             } + homeroomSheets.count {
-                                                it.isPublished && it.academicYear == selectedYear && it.grade.trim() == g
+                                                it.isPublished &&
+                                                    it.academicYear == selectedYear &&
+                                                    AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
+                                                    it.grade.trim() == g
                                             }
                                             Surface(
                                                 modifier = Modifier
@@ -664,7 +770,7 @@ fun AdminAcademicArchiveContent(
                                                             selectedSection = nextSecs.first()
                                                         }
                                                         expandedSubjectSheetId = null
-                                                        archiveStep = 3
+                                                        archiveStep = 4
                                                     }
                                                     .testTag("archive_grade_chip_$g"),
                                                 shape = RoundedCornerShape(12.dp),
@@ -706,12 +812,12 @@ fun AdminAcademicArchiveContent(
                     }
                 }
 
-                // Step 3: Select Section (A - I)
-                3 -> {
+                // Step 4: Select Section (A - I)
+                4 -> {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("archive_step_3_section_card"),
+                            .testTag("archive_step_4_section_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, SchoolCardBorder)
@@ -723,13 +829,13 @@ fun AdminAcademicArchiveContent(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "ደረጃ 3፦ እባክዎ ማየት የሚፈልጉትን ሴክሽን ይምረጡ",
+                                text = "ደረጃ 4፦ እባክዎ ማየት የሚፈልጉትን ሴክሽን ይምረጡ",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.sp,
                                 color = SchoolPrimary
                             )
                             Text(
-                                text = "ለ$selectedYear • ${selectedGrade}ኛ ክፍል እባክዎ የሚፈልጉትን ሴክሽን ከታች ይምረጡ፦",
+                                text = "ለ$selectedYear ($semLabel) • ${selectedGrade}ኛ ክፍል እባክዎ የሚፈልጉትን ሴክሽን ከታች ይምረጡ፦",
                                 fontSize = 12.sp,
                                 color = SchoolMuted
                             )
@@ -740,10 +846,18 @@ fun AdminAcademicArchiveContent(
                             ) {
                                 sections.forEach { sec ->
                                     val subCount = subjectSheets.count {
-                                        it.isPublished && it.academicYear == selectedYear && it.grade == selectedGrade && it.section == sec
+                                        it.isPublished &&
+                                            it.academicYear == selectedYear &&
+                                            AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
+                                            it.grade == selectedGrade &&
+                                            it.section == sec
                                     }
                                     val hasHr = homeroomSheets.any {
-                                        it.isPublished && it.academicYear == selectedYear && it.grade == selectedGrade && it.section == sec
+                                        it.isPublished &&
+                                            it.academicYear == selectedYear &&
+                                            AcademicArchiveHelper.normalizeSemester(it.semester) == selectedSemester &&
+                                            it.grade == selectedGrade &&
+                                            it.section == sec
                                     }
                                     val totalSecFiles = subCount + if (hasHr) 1 else 0
                                     Surface(
@@ -753,7 +867,7 @@ fun AdminAcademicArchiveContent(
                                             .clickable {
                                                 selectedSection = sec
                                                 expandedSubjectSheetId = null
-                                                archiveStep = 4
+                                                archiveStep = 5
                                             }
                                             .testTag("archive_section_chip_$sec"),
                                         shape = RoundedCornerShape(12.dp),
@@ -787,16 +901,16 @@ fun AdminAcademicArchiveContent(
                     }
                 }
 
-                // Step 4: Two Archive Tabs (Subject Teachers vs Homeroom Teachers) + Sheets
+                // Step 5: Two Archive Tabs (Subject Teachers vs Homeroom Teachers) + Sheets
                 else -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("archive_step_4_files_container"),
+                            .testTag("archive_step_5_files_container"),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "📁 ደረጃ 4፦ $selectedYear ዓ.ም • ${selectedGrade}ኛ-$selectedSection የተማሪዎች ፋይል",
+                            text = "📁 ደረጃ 5፦ $selectedYear ዓ.ም • $semLabel • ${selectedGrade}ኛ-$selectedSection የተማሪዎች ፋይል",
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 14.sp,
                             color = SchoolPrimary
@@ -895,7 +1009,7 @@ fun AdminAcademicArchiveContent(
                                     ) {
                                         Icon(Icons.Default.FolderOpen, contentDescription = null, tint = SchoolMuted)
                                         Text(
-                                            text = "ለ$selectedYear ዓ.ም • ${selectedGrade}ኛ-$selectedSection እስካሁን በመምህራን የተለቀቀ ውጤት የለም።",
+                                            text = "ለ$selectedYear ዓ.ም • $semLabel • ${selectedGrade}ኛ-$selectedSection እስካሁን በመምህራን የተለቀቀ ውጤት የለም።",
                                             fontSize = 12.sp,
                                             color = SchoolMuted
                                         )
@@ -966,6 +1080,20 @@ fun AdminAcademicArchiveContent(
                                                 }
                                             }
 
+                                            Button(
+                                                onClick = { onOpenFullScreenSubject(sheet) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(44.dp)
+                                                    .testTag("archive_fullscreen_subject_btn_${sheet.subjectName}")
+                                            ) {
+                                                Icon(Icons.Default.TableRows, contentDescription = null, modifier = Modifier.size(17.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("📊 በሙሉ ስክሪን እይ (Zoom / Rotate)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+
                                             if (isExpanded) {
                                                 SubjectGradeSpreadsheetTable(
                                                     rows = parsedRows,
@@ -992,7 +1120,7 @@ fun AdminAcademicArchiveContent(
                                     ) {
                                         Icon(Icons.Default.FolderOpen, contentDescription = null, tint = SchoolMuted)
                                         Text(
-                                            text = "ለ$selectedYear ዓ.ም • ${selectedGrade}ኛ-$selectedSection እስካሁን በስም ጠሪ የተላከ ማጠቃለያ የለም።",
+                                            text = "ለ$selectedYear ዓ.ም • $semLabel • ${selectedGrade}ኛ-$selectedSection እስካሁን በስም ጠሪ የተላከ ማጠቃለያ የለም።",
                                             fontSize = 12.sp,
                                             color = SchoolMuted
                                         )
@@ -1026,7 +1154,7 @@ fun AdminAcademicArchiveContent(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "👩‍🏫 የስም ጠሪ ማጠቃለያ (${hrSheet.academicYear} • ${hrSheet.grade}ኛ-${hrSheet.section})",
+                                                    text = "👩‍🏫 የስም ጠሪ ማጠቃለያ (${hrSheet.academicYear} • ${AcademicArchiveHelper.semesterLabel(hrSheet.semester)} • ${hrSheet.grade}ኛ-${hrSheet.section})",
                                                     fontWeight = FontWeight.ExtraBold,
                                                     fontSize = 14.sp,
                                                     color = Color(0xFF059669)
@@ -1043,6 +1171,20 @@ fun AdminAcademicArchiveContent(
                                             ) {
                                                 Icon(Icons.Default.Delete, contentDescription = "Delete Archive", tint = SchoolError)
                                             }
+                                        }
+
+                                        Button(
+                                            onClick = { onOpenFullScreenHomeroom(hrSheet) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(44.dp)
+                                                .testTag("archive_fullscreen_homeroom_btn")
+                                        ) {
+                                            Icon(Icons.Default.TableRows, contentDescription = null, modifier = Modifier.size(17.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("📊 በሙሉ ስክሪን እይ (Zoom / Rotate)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         }
 
                                         HomeroomArchiveSpreadsheetTable(
@@ -1066,7 +1208,7 @@ fun AdminAcademicArchiveContent(
             title = { Text("ፋይሉን መሰረዝ ይፈልጋሉ?", fontWeight = FontWeight.Bold, color = SchoolError) },
             text = {
                 Text(
-                    "የ${sheet.academicYear} ዓ.ም • ${sheet.grade}ኛ-${sheet.section} • ${sheet.subjectName} (መምህር: ${sheet.teacherName}) ውጤት ከቋሚ መዝገብ እና ከሰርቨር ይሰረዛል።"
+                    "የ${sheet.academicYear} ዓ.ም • ${AcademicArchiveHelper.semesterLabel(sheet.semester)} • ${sheet.grade}ኛ-${sheet.section} • ${sheet.subjectName} (መምህር: ${sheet.teacherName}) ውጤት ከቋሚ መዝገብ እና ከሰርቨር ይሰረዛል።"
                 )
             },
             confirmButton = {
@@ -1094,7 +1236,7 @@ fun AdminAcademicArchiveContent(
             title = { Text("የስም ጠሪ ማጠቃለያውን ይሰርዙ?", fontWeight = FontWeight.Bold, color = SchoolError) },
             text = {
                 Text(
-                    "የ${sheet.academicYear} ዓ.ም • ${sheet.grade}ኛ-${sheet.section} የስም ጠሪ ማጠቃለያ ከቋሚ መዝገብ እና ከሰርቨር ይሰረዛል።"
+                    "የ${sheet.academicYear} ዓ.ም • ${AcademicArchiveHelper.semesterLabel(sheet.semester)} • ${sheet.grade}ኛ-${sheet.section} የስም ጠሪ ማጠቃለያ ከቋሚ መዝገብ እና ከሰርቨር ይሰረዛል።"
                 )
             },
             confirmButton = {

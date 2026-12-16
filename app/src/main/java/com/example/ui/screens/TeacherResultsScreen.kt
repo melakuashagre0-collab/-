@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,9 +60,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,11 +77,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.AcademicArchiveHelper
 import com.example.data.local.HomeroomArchiveRow
 import com.example.data.local.TeacherAuthHelper
 import com.example.data.model.HomeroomArchiveSheetEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.StudentResultEntity
+import com.example.ui.components.FullScreenHomeroomSpreadsheet
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.SchoolCardBorder
@@ -85,6 +91,7 @@ import com.example.ui.theme.SchoolError
 import com.example.ui.theme.SchoolMuted
 import com.example.ui.theme.SchoolPrimary
 import com.example.ui.theme.SchoolSuccess
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -98,14 +105,16 @@ fun TeacherResultsScreen(
     isArchiveCloudBusy: Boolean = false,
     onSaveArchiveDraft: (
         academicYear: String,
+        semester: String,
         subjects: List<String>,
         rows: List<HomeroomArchiveRow>
-    ) -> Unit = { _, _, _ -> },
+    ) -> Unit = { _, _, _, _ -> },
     onPublishArchiveSheet: (
         academicYear: String,
+        semester: String,
         subjects: List<String>,
         rows: List<HomeroomArchiveRow>
-    ) -> Unit = { _, _, _ -> },
+    ) -> Unit = { _, _, _, _ -> },
     onGenerateNextCode: suspend () -> String,
     onAddOrUpdateResult: (
         existingId: String?,
@@ -123,15 +132,89 @@ fun TeacherResultsScreen(
     onDeleteAllFromServer: () -> Unit,
     onChangeTeacherCode: (newCode: String, onDone: () -> Unit) -> Unit,
     onLogoutTeacher: () -> Unit,
+    onFullScreenChange: (Boolean) -> Unit = {},
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
     val lang = LocalAppLanguage.current
     val isDark = LocalIsDarkTheme.current
     val scope = rememberCoroutineScope()
 
     // 0 = Release Results to Students, 1 = Send Multi-Subject Summary to School Admin Archive
-    var teacherMode by remember { mutableIntStateOf(0) }
+    var teacherMode by rememberSaveable { mutableIntStateOf(0) }
+    var hrStep by rememberSaveable { mutableIntStateOf(1) }
+    var hrSelectedYear by rememberSaveable { mutableStateOf("2019") }
+    var hrSelectedSemester by rememberSaveable { mutableStateOf("1") }
+    var hrFullScreenTable by rememberSaveable { mutableStateOf(false) }
+
+    val hrExistingSheet = remember(archiveSheets, hrSelectedYear, hrSelectedSemester, grade, section) {
+        archiveSheets.firstOrNull {
+            it.academicYear == hrSelectedYear &&
+                AcademicArchiveHelper.normalizeSemester(it.semester) == hrSelectedSemester &&
+                it.grade.trim() == grade.trim() &&
+                it.section.trim().uppercase() == section.trim().uppercase()
+        }
+    }
+    val hrIsLocked = hrExistingSheet?.isLocked == true
+
+    val hrSubjectsState = remember { mutableStateListOf<String>() }
+    val hrRowsState = remember { mutableStateListOf<HomeroomArchiveRow>() }
+    var hrLoadedKey by rememberSaveable { mutableStateOf("") }
+    var hrSavedSubjectsJson by rememberSaveable { mutableStateOf("") }
+    var hrSavedRowsJson by rememberSaveable { mutableStateOf("") }
+    var hrRowsEditTick by remember { mutableIntStateOf(0) }
+    var showHrPublishConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hrRowsEditTick) {
+        if (hrRowsEditTick > 0) {
+            delay(220L)
+            hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+        }
+    }
+
+    LaunchedEffect(hrSelectedYear, hrSelectedSemester, grade, section, hrExistingSheet?.updatedAt) {
+        val targetKey = "${hrSelectedYear}_${hrSelectedSemester}_${grade}_${section}_${hrExistingSheet?.updatedAt ?: 0L}"
+        if (hrLoadedKey != targetKey) {
+            hrSubjectsState.clear()
+            hrRowsState.clear()
+            if (hrExistingSheet != null) {
+                val savedSubs = AcademicArchiveHelper.deserializeSubjects(hrExistingSheet.subjectsJson)
+                val savedRows = AcademicArchiveHelper.deserializeHomeroomRows(hrExistingSheet.rowsJson)
+                hrSubjectsState.addAll(
+                    savedSubs.ifEmpty { listOf("Physics", "Mathematics", "Chemistry", "Biology", "English", "Amharic") }
+                )
+                hrRowsState.addAll(
+                    savedRows.ifEmpty { (1..5).map { HomeroomArchiveRow(rowNo = it) } }
+                )
+            } else {
+                hrSubjectsState.addAll(listOf("Physics", "Mathematics", "Chemistry", "Biology", "English", "Amharic"))
+                hrRowsState.addAll((1..5).map { HomeroomArchiveRow(rowNo = it) })
+            }
+            hrSavedSubjectsJson = AcademicArchiveHelper.serializeSubjects(hrSubjectsState)
+            hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+            hrLoadedKey = targetKey
+        } else {
+            if (hrSubjectsState.isEmpty() && hrSavedSubjectsJson.isNotBlank()) {
+                val subs = AcademicArchiveHelper.deserializeSubjects(hrSavedSubjectsJson)
+                hrSubjectsState.addAll(subs.ifEmpty { listOf("Physics", "Mathematics", "Chemistry", "Biology", "English", "Amharic") })
+            }
+            if (hrRowsState.isEmpty() && hrSavedRowsJson.isNotBlank()) {
+                val rows = AcademicArchiveHelper.deserializeHomeroomRows(hrSavedRowsJson)
+                hrRowsState.addAll(rows.ifEmpty { (1..5).map { HomeroomArchiveRow(rowNo = it) } })
+            }
+        }
+    }
+
+    LaunchedEffect(teacherMode, hrFullScreenTable) {
+        onFullScreenChange(teacherMode == 1 && hrFullScreenTable)
+    }
+
+    BackHandler {
+        when {
+            teacherMode == 1 && hrFullScreenTable -> hrFullScreenTable = false
+            teacherMode == 1 && hrStep > 1 -> hrStep -= 1
+            else -> onBack()
+        }
+    }
 
     var editingRowId by remember { mutableStateOf<String?>(null) }
     var studentName by remember { mutableStateOf("") }
@@ -174,8 +257,112 @@ fun TeacherResultsScreen(
     }
 
     val accent = Color(0xFF059669)
+    val dashboardListState = rememberLazyListState()
+    val mainContentStateHolder = rememberSaveableStateHolder()
 
+    val hrSemLabel = AcademicArchiveHelper.semesterLabel(hrSelectedSemester)
+
+    if (teacherMode == 1 && hrFullScreenTable) {
+        FullScreenHomeroomSpreadsheet(
+            title = "${hrSelectedYear} ($hrSemLabel) • ${grade}ኛ-$section ማጠቃለያ",
+            subtitle = "የስም ጠሪ መዝገብ",
+            subjects = hrSubjectsState,
+            rows = hrRowsState,
+            editable = !hrIsLocked,
+            isLocked = hrIsLocked,
+            isCloudBusy = isArchiveCloudBusy,
+            onAddRow = {
+                if (hrRowsState.size < 120) {
+                    hrRowsState.add(HomeroomArchiveRow(rowNo = hrRowsState.size + 1))
+                    hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                }
+            },
+            onImportRoster = if (!hrIsLocked && classStudents.isNotEmpty()) {
+                {
+                    val existingNames = hrRowsState.map { it.studentName.trim().lowercase() }.toSet()
+                    val blankCleaned = hrRowsState.filter { it.studentName.isNotBlank() || it.scores.isNotEmpty() }
+                    hrRowsState.clear()
+                    hrRowsState.addAll(blankCleaned)
+                    classStudents.forEach { st ->
+                        if (st.name.trim().lowercase() !in existingNames && hrRowsState.size < 120) {
+                            hrRowsState.add(
+                                HomeroomArchiveRow(
+                                    rowNo = hrRowsState.size + 1,
+                                    studentName = st.name
+                                )
+                            )
+                        }
+                    }
+                    if (hrRowsState.isEmpty()) {
+                        hrRowsState.addAll((1..5).map { HomeroomArchiveRow(rowNo = it) })
+                    }
+                    hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                }
+            } else null,
+            rosterCount = classStudents.size,
+            onAutoRank = {
+                val ranked = AcademicArchiveHelper.recomputeHomeroomRanks(
+                    hrRowsState.map {
+                        AcademicArchiveHelper.recalculateHomeroomRow(it, hrSubjectsState.toList())
+                    }
+                )
+                hrRowsState.clear()
+                hrRowsState.addAll(ranked)
+                hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+            },
+            onRemoveSubject = { subject ->
+                if (hrSubjectsState.size > 1) {
+                    hrSubjectsState.remove(subject)
+                    for (i in hrRowsState.indices) {
+                        hrRowsState[i] = AcademicArchiveHelper.recalculateHomeroomRow(
+                            hrRowsState[i],
+                            hrSubjectsState.toList()
+                        )
+                    }
+                    hrSavedSubjectsJson = AcademicArchiveHelper.serializeSubjects(hrSubjectsState)
+                    hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                }
+            },
+            onRowChange = { idx, updated ->
+                if (idx in hrRowsState.indices) {
+                    val prev = hrRowsState[idx]
+                    hrRowsState[idx] = if (prev.scores != updated.scores) {
+                        AcademicArchiveHelper.recalculateHomeroomRow(
+                            updated,
+                            hrSubjectsState.toList()
+                        )
+                    } else {
+                        updated
+                    }
+                    hrRowsEditTick++
+                }
+            },
+            onRemoveRow = { idx ->
+                if (idx in hrRowsState.indices && hrRowsState.size > 1) {
+                    hrRowsState.removeAt(idx)
+                    hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                }
+            },
+            onSaveDraft = {
+                hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                onSaveArchiveDraft(hrSelectedYear, hrSelectedSemester, hrSubjectsState.toList(), hrRowsState.toList())
+            },
+            onPublish = {
+                hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                showHrPublishConfirm = true
+            },
+            onBeforeRotate = {
+                hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+            },
+            onClose = {
+                hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                hrFullScreenTable = false
+            }
+        )
+    } else {
+        mainContentStateHolder.SaveableStateProvider("homeroom_main_content") {
     LazyColumn(
+        state = dashboardListState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("teacher_results_screen"),
@@ -371,11 +558,78 @@ fun TeacherResultsScreen(
                 HomeroomAdminSummaryContent(
                     grade = grade,
                     section = section,
+                    currentStep = hrStep,
+                    selectedYear = hrSelectedYear,
+                    selectedSemester = hrSelectedSemester,
+                    subjects = hrSubjectsState,
+                    rows = hrRowsState,
                     classStudents = classStudents,
                     archiveSheets = archiveSheets,
+                    isLocked = hrIsLocked,
                     isCloudBusy = isArchiveCloudBusy,
-                    onSaveDraft = onSaveArchiveDraft,
-                    onPublishToAdmin = onPublishArchiveSheet
+                    onSelectYearStep = { yr ->
+                        hrSelectedYear = yr
+                        hrStep = 2
+                    },
+                    onSelectSemesterStep = { sem ->
+                        hrSelectedSemester = sem
+                        hrStep = 3
+                    },
+                    onStepChange = { hrStep = it },
+                    onAddSubject = { sub ->
+                        if (sub !in hrSubjectsState) {
+                            hrSubjectsState.add(sub)
+                            hrSavedSubjectsJson = AcademicArchiveHelper.serializeSubjects(hrSubjectsState)
+                        }
+                    },
+                    onRemoveSubject = { subject ->
+                        if (hrSubjectsState.size > 1) {
+                            hrSubjectsState.remove(subject)
+                            for (i in hrRowsState.indices) {
+                                hrRowsState[i] = AcademicArchiveHelper.recalculateHomeroomRow(
+                                    hrRowsState[i],
+                                    hrSubjectsState.toList()
+                                )
+                            }
+                            hrSavedSubjectsJson = AcademicArchiveHelper.serializeSubjects(hrSubjectsState)
+                            hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                        }
+                    },
+                    onImportRoster = {
+                        val existingNames = hrRowsState.map { it.studentName.trim().lowercase() }.toSet()
+                        val blankCleaned = hrRowsState.filter { it.studentName.isNotBlank() || it.scores.isNotEmpty() }
+                        hrRowsState.clear()
+                        hrRowsState.addAll(blankCleaned)
+                        classStudents.forEach { st ->
+                            if (st.name.trim().lowercase() !in existingNames) {
+                                hrRowsState.add(
+                                    HomeroomArchiveRow(
+                                        rowNo = hrRowsState.size + 1,
+                                        studentName = st.name
+                                    )
+                                )
+                            }
+                        }
+                        if (hrRowsState.isEmpty()) {
+                            hrRowsState.addAll((1..5).map { HomeroomArchiveRow(rowNo = it) })
+                        }
+                        hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                    },
+                    onAutoRank = {
+                        val ranked = AcademicArchiveHelper.recomputeHomeroomRanks(
+                            hrRowsState.map {
+                                AcademicArchiveHelper.recalculateHomeroomRow(it, hrSubjectsState.toList())
+                            }
+                        )
+                        hrRowsState.clear()
+                        hrRowsState.addAll(ranked)
+                        hrSavedRowsJson = AcademicArchiveHelper.serializeHomeroomRows(hrRowsState)
+                    },
+                    onEnterFullScreenTable = { hrFullScreenTable = true },
+                    onSaveDraft = {
+                        onSaveArchiveDraft(hrSelectedYear, hrSelectedSemester, hrSubjectsState.toList(), hrRowsState.toList())
+                    },
+                    onRequestPublish = { showHrPublishConfirm = true }
                 )
             }
         } else {
@@ -923,6 +1177,38 @@ fun TeacherResultsScreen(
             }
         }
         }
+    }
+        }
+    }
+
+    if (showHrPublishConfirm) {
+        AlertDialog(
+            onDismissRequest = { showHrPublishConfirm = false },
+            title = { Text("🚀 ለአስተዳዳሪው ቋሚ መዝገብ ይላክ?", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Text(
+                    "የ$hrSelectedYear ዓ.ም • $hrSemLabel • Grade $grade - $section (${hrSubjectsState.size} ትምህርቶች) የስም ጠሪ ማጠቃለያ ወደ ትምህርት ቤት አስተዳዳሪው ቋሚ መዝገብ ይላካል።\n\n⚠️ አንዴ ከላኩት በኋላ መምህራን ማስተካከልም ሆነ መሰረዝ አይችሉም (አስተዳዳሪው ብቻ መሰረዝ ይችላል)።",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showHrPublishConfirm = false
+                        onPublishArchiveSheet(hrSelectedYear, hrSelectedSemester, hrSubjectsState.toList(), hrRowsState.toList())
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SchoolSuccess),
+                    modifier = Modifier.testTag("hr_confirm_publish_archive_btn")
+                ) {
+                    Text("አዎ ላክ (Publish)")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHrPublishConfirm = false }) {
+                    Text("ይቅር")
+                }
+            }
+        )
     }
 
     // Student Picker Dialog from existing Grade+Section roster

@@ -38,6 +38,20 @@ object AcademicArchiveHelper {
 
     val ACADEMIC_YEARS = (2019..2030).map { it.toString() }
 
+    val SEMESTERS = listOf("1", "2")
+
+    fun normalizeSemester(raw: String): String =
+        if (raw.trim() == "2") "2" else "1"
+
+    fun semesterLabel(semester: String, amharic: Boolean = true): String {
+        val norm = normalizeSemester(semester)
+        return if (amharic) {
+            if (norm == "2") "2ኛ ሴሚስተር" else "1ኛ ሴሚስተር"
+        } else {
+            if (norm == "2") "2nd Semester" else "1st Semester"
+        }
+    }
+
     val DEFAULT_SUBJECTS = listOf(
         "Physics",
         "Mathematics",
@@ -69,25 +83,29 @@ object AcademicArchiveHelper {
         grade: String,
         section: String,
         subjectName: String,
-        teacherId: String
+        teacherId: String,
+        semester: String = "1"
     ): String {
         val y = academicYear.trim()
+        val sem = normalizeSemester(semester)
         val g = grade.trim()
         val s = section.trim().uppercase()
         val sub = subjectSlug(subjectName)
         val tid = teacherId.trim().take(12).ifBlank { "t" }
-        return "sub_${y}_${g}_${s}_${sub}_${tid}"
+        return "sub_${y}_sem${sem}_${g}_${s}_${sub}_${tid}"
     }
 
     fun buildHomeroomArchiveId(
         academicYear: String,
         grade: String,
-        section: String
+        section: String,
+        semester: String = "1"
     ): String {
         val y = academicYear.trim()
+        val sem = normalizeSemester(semester)
         val g = grade.trim()
         val s = section.trim().uppercase()
-        return "hr_${y}_${g}_${s}"
+        return "hr_${y}_sem${sem}_${g}_${s}"
     }
 
     fun formatScoreNumber(value: Double): String {
@@ -144,7 +162,7 @@ object AcademicArchiveHelper {
         )
     }
 
-    fun createEmptySubjectRows(count: Int = 7): List<SubjectStudentRow> {
+    fun createEmptySubjectRows(count: Int = 5): List<SubjectStudentRow> {
         return (1..count).map { idx ->
             SubjectStudentRow(rowNo = idx)
         }

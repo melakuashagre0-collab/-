@@ -1362,9 +1362,11 @@ object SupabaseSyncService {
 
     // 8.7 Permanent Subject Teacher Grade Sheets Cloud Sync (ARCHIVE_SUBJECT_SHEET)
     suspend fun pushSubjectGradeSheet(sheet: SubjectGradeSheetEntity): Boolean = withContext(Dispatchers.IO) {
+        val cleanSemester = AcademicArchiveHelper.normalizeSemester(sheet.semester)
         val payload = JSONObject().apply {
             put("id", sheet.id)
             put("year", sheet.academicYear.trim())
+            put("semester", cleanSemester)
             put("grade", sheet.grade.trim())
             put("section", sheet.section.trim().uppercase())
             put("subject", sheet.subjectName.trim())
@@ -1378,9 +1380,9 @@ object SupabaseSyncService {
         }
         val json = JSONObject().apply {
             put("id", "arch_sub_${sheet.id}")
-            put("title", "[ARCHIVE_SUBJECT_SHEET] ${sheet.academicYear} Gr${sheet.grade}-${sheet.section} ${sheet.subjectName}")
+            put("title", "[ARCHIVE_SUBJECT_SHEET] ${sheet.academicYear} Sem$cleanSemester Gr${sheet.grade}-${sheet.section} ${sheet.subjectName}")
             put("text", payload.toString())
-            put("target", "${sheet.academicYear}_${sheet.grade}_${sheet.section}")
+            put("target", "${sheet.academicYear}_sem${cleanSemester}_${sheet.grade}_${sheet.section}")
             put("section", "ARCHIVE_SUBJECT_SHEET")
         }
         val request = Request.Builder()
@@ -1436,6 +1438,7 @@ object SupabaseSyncService {
                             val payload = JSONObject(rawText)
                             val id = payload.optString("id").trim()
                             val year = payload.optString("year").trim()
+                            val semester = AcademicArchiveHelper.normalizeSemester(payload.optString("semester", "1"))
                             val grade = payload.optString("grade").trim()
                             val section = payload.optString("section").trim().uppercase()
                             val subject = payload.optString("subject").trim()
@@ -1445,6 +1448,7 @@ object SupabaseSyncService {
                                     SubjectGradeSheetEntity(
                                         id = id,
                                         academicYear = year,
+                                        semester = semester,
                                         grade = grade,
                                         section = section,
                                         subjectName = subject,
@@ -1470,9 +1474,11 @@ object SupabaseSyncService {
 
     // 8.8 Permanent Homeroom Archive Summary Sheets Cloud Sync (ARCHIVE_HOMEROOM_SHEET)
     suspend fun pushHomeroomArchiveSheet(sheet: HomeroomArchiveSheetEntity): Boolean = withContext(Dispatchers.IO) {
+        val cleanSemester = AcademicArchiveHelper.normalizeSemester(sheet.semester)
         val payload = JSONObject().apply {
             put("id", sheet.id)
             put("year", sheet.academicYear.trim())
+            put("semester", cleanSemester)
             put("grade", sheet.grade.trim())
             put("section", sheet.section.trim().uppercase())
             put("subjects", JSONArray(sheet.subjectsJson.ifBlank { "[]" }))
@@ -1483,9 +1489,9 @@ object SupabaseSyncService {
         }
         val json = JSONObject().apply {
             put("id", "arch_hr_${sheet.id}")
-            put("title", "[ARCHIVE_HOMEROOM_SHEET] ${sheet.academicYear} Gr${sheet.grade}-${sheet.section}")
+            put("title", "[ARCHIVE_HOMEROOM_SHEET] ${sheet.academicYear} Sem$cleanSemester Gr${sheet.grade}-${sheet.section}")
             put("text", payload.toString())
-            put("target", "${sheet.academicYear}_${sheet.grade}_${sheet.section}")
+            put("target", "${sheet.academicYear}_sem${cleanSemester}_${sheet.grade}_${sheet.section}")
             put("section", "ARCHIVE_HOMEROOM_SHEET")
         }
         val request = Request.Builder()
@@ -1541,6 +1547,7 @@ object SupabaseSyncService {
                             val payload = JSONObject(rawText)
                             val id = payload.optString("id").trim()
                             val year = payload.optString("year").trim()
+                            val semester = AcademicArchiveHelper.normalizeSemester(payload.optString("semester", "1"))
                             val grade = payload.optString("grade").trim()
                             val section = payload.optString("section").trim().uppercase()
                             val subjectsStr = payload.optJSONArray("subjects")?.toString() ?: "[]"
@@ -1550,6 +1557,7 @@ object SupabaseSyncService {
                                     HomeroomArchiveSheetEntity(
                                         id = id,
                                         academicYear = year,
+                                        semester = semester,
                                         grade = grade,
                                         section = section,
                                         subjectsJson = subjectsStr,

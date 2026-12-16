@@ -339,8 +339,8 @@ interface SchoolDao {
     @Query("DELETE FROM subject_teachers")
     suspend fun deleteAllSubjectTeachers()
 
-    // Subject Teacher Grade Sheets (Permanent per Year + Grade + Section + Subject + Teacher)
-    @Query("SELECT * FROM subject_grade_sheets ORDER BY academicYear DESC, CAST(grade AS INTEGER) ASC, section ASC, subjectName ASC")
+    // Subject Teacher Grade Sheets (Permanent per Year + Semester + Grade + Section + Subject + Teacher)
+    @Query("SELECT * FROM subject_grade_sheets ORDER BY academicYear DESC, semester ASC, CAST(grade AS INTEGER) ASC, section ASC, subjectName ASC")
     fun getAllSubjectGradeSheetsFlow(): Flow<List<SubjectGradeSheetEntity>>
 
     @Query("SELECT * FROM subject_grade_sheets ORDER BY updatedAt DESC")
@@ -352,8 +352,8 @@ interface SchoolDao {
     @Query("SELECT * FROM subject_grade_sheets WHERE id = :id LIMIT 1")
     suspend fun getSubjectGradeSheetById(id: String): SubjectGradeSheetEntity?
 
-    @Query("SELECT * FROM subject_grade_sheets WHERE academicYear = :year AND TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) AND isPublished = 1 ORDER BY subjectName ASC, updatedAt DESC")
-    fun getPublishedSubjectSheetsForArchiveFlow(year: String, grade: String, section: String): Flow<List<SubjectGradeSheetEntity>>
+    @Query("SELECT * FROM subject_grade_sheets WHERE academicYear = :year AND semester = :semester AND TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) AND isPublished = 1 ORDER BY subjectName ASC, updatedAt DESC")
+    fun getPublishedSubjectSheetsForArchiveFlow(year: String, grade: String, section: String, semester: String): Flow<List<SubjectGradeSheetEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSubjectGradeSheet(sheet: SubjectGradeSheetEntity)
@@ -370,17 +370,20 @@ interface SchoolDao {
     @Query("DELETE FROM subject_grade_sheets WHERE isPublished = 1")
     suspend fun deleteAllPublishedSubjectSheets()
 
-    // Homeroom Archive Summary Sheets (Permanent per Year + Grade + Section)
-    @Query("SELECT * FROM homeroom_archive_sheets ORDER BY academicYear DESC, CAST(grade AS INTEGER) ASC, section ASC")
+    // Homeroom Archive Summary Sheets (Permanent per Year + Semester + Grade + Section)
+    @Query("SELECT * FROM homeroom_archive_sheets ORDER BY academicYear DESC, semester ASC, CAST(grade AS INTEGER) ASC, section ASC")
     fun getAllHomeroomArchiveSheetsFlow(): Flow<List<HomeroomArchiveSheetEntity>>
 
     @Query("SELECT * FROM homeroom_archive_sheets ORDER BY updatedAt DESC")
     suspend fun getAllHomeroomArchiveSheetsDirect(): List<HomeroomArchiveSheetEntity>
 
-    @Query("SELECT * FROM homeroom_archive_sheets WHERE academicYear = :year AND TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) LIMIT 1")
-    suspend fun getHomeroomArchiveSheetDirect(year: String, grade: String, section: String): HomeroomArchiveSheetEntity?
+    @Query("SELECT * FROM homeroom_archive_sheets WHERE academicYear = :year AND semester = :semester AND TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) LIMIT 1")
+    suspend fun getHomeroomArchiveSheetDirect(year: String, grade: String, section: String, semester: String): HomeroomArchiveSheetEntity?
 
-    @Query("SELECT * FROM homeroom_archive_sheets WHERE TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) ORDER BY academicYear DESC")
+    suspend fun getHomeroomArchiveSheetDirect(year: String, grade: String, section: String): HomeroomArchiveSheetEntity? =
+        getHomeroomArchiveSheetDirect(year, grade, section, "1")
+
+    @Query("SELECT * FROM homeroom_archive_sheets WHERE TRIM(grade) = TRIM(:grade) AND UPPER(TRIM(section)) = UPPER(TRIM(:section)) ORDER BY academicYear DESC, semester ASC")
     fun getHomeroomArchiveSheetsForSectionFlow(grade: String, section: String): Flow<List<HomeroomArchiveSheetEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

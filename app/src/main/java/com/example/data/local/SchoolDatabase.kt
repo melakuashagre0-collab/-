@@ -42,7 +42,7 @@ import java.util.UUID
         SubjectGradeSheetEntity::class,
         HomeroomArchiveSheetEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class SchoolDatabase : RoomDatabase() {
@@ -172,6 +172,13 @@ abstract class SchoolDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_13_14: Migration = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE subject_grade_sheets ADD COLUMN semester TEXT NOT NULL DEFAULT '1'")
+                db.execSQL("ALTER TABLE homeroom_archive_sheets ADD COLUMN semester TEXT NOT NULL DEFAULT '1'")
+            }
+        }
+
         fun getInstance(context: Context): SchoolDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -180,7 +187,7 @@ abstract class SchoolDatabase : RoomDatabase() {
                     "wag_sium_school.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                     .fallbackToDestructiveMigration()
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

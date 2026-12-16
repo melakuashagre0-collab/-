@@ -1843,6 +1843,7 @@ class ExampleRobolectricTest {
     var verifiedCode = ""
     var confirmedTeacherName = ""
     var publishedSubject = ""
+    var publishedSemester = ""
     var clickedAddSubjectCount = 0
 
     val teacher = com.example.data.model.SubjectTeacherEntity(
@@ -1851,8 +1852,9 @@ class ExampleRobolectricTest {
       accessCode = "TCH201"
     )
     val samplePhySheet = com.example.data.model.SubjectGradeSheetEntity(
-      id = "sub_2019_9_A_physics_t-ui-1",
+      id = "sub_2019_sem1_9_A_physics_t-ui-1",
       academicYear = "2019",
+      semester = "1",
       grade = "9",
       section = "A",
       subjectName = "Physics",
@@ -1900,8 +1902,11 @@ class ExampleRobolectricTest {
         2 -> com.example.ui.screens.SubjectTeacherDashboardScreen(
           teacher = teacher,
           teacherSheets = emptyList(),
-          onSaveDraft = { _, _, _, _, _ -> },
-          onPublishSheet = { _, _, _, sub, _, _ -> publishedSubject = sub },
+          onSaveDraft = { _, _, _, _, _, _ -> },
+          onPublishSheet = { _, sem, _, _, sub, _, _ ->
+            publishedSemester = sem
+            publishedSubject = sub
+          },
           onLogout = {},
           onBack = {}
         )
@@ -1969,45 +1974,76 @@ class ExampleRobolectricTest {
     composeRule.onNodeWithTag("subject_teacher_confirm_enter_btn").performScrollTo().performClick()
     assertEquals("መምህር ዳዊት ተስፋዬ", confirmedTeacherName)
 
-    // Step 2: SubjectTeacherDashboard step-by-step flow: Year (2019..2030) -> Grade -> Section -> Subject -> Spreadsheet & Publish
+    // Step 2: SubjectTeacherDashboard step-by-step flow: Year -> Semester -> Grade -> Section -> Subject -> Step 6 -> Full-Screen Table
     step.intValue = 2
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sub_step_1_year_card").assertExists()
     composeRule.onNodeWithTag("sub_year_chip_2030").performScrollTo().assertExists()
     composeRule.onNodeWithTag("sub_year_chip_2019").performScrollTo().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("sub_step_2_grade_card").assertExists()
+    composeRule.onNodeWithTag("sub_step_2_semester_card").assertExists()
+    composeRule.onNodeWithTag("sub_semester_chip_1").assertExists()
+    composeRule.onNodeWithTag("sub_semester_chip_2").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_step_3_grade_card").assertExists()
     composeRule.onNodeWithTag("sub_grade_chip_9").performScrollTo().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("sub_step_3_section_card").assertExists()
+    composeRule.onNodeWithTag("sub_step_4_section_card").assertExists()
     composeRule.onNodeWithTag("sub_section_chip_A").performScrollTo().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("sub_step_4_subject_card").assertExists()
+    composeRule.onNodeWithTag("sub_step_5_subject_card").assertExists()
     composeRule.onNodeWithTag("sub_subject_chip_Chemistry").performScrollTo().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("sub_step_5_sheet_container").assertExists()
-    composeRule.onNodeWithTag("subject_teacher_dashboard_screen").performScrollToNode(hasTestTag("sub_fill_70_rows_btn"))
-    composeRule.onNodeWithTag("sub_fill_70_rows_btn").performScrollTo().assertExists().performClick()
-    composeRule.onNodeWithTag("subject_teacher_dashboard_screen").performScrollToNode(hasTestTag("sub_publish_btn"))
-    composeRule.onNodeWithTag("sub_publish_btn").performScrollTo().performClick()
+    composeRule.onNodeWithTag("sub_step_6_sheet_container").assertExists()
+    composeRule.onNodeWithTag("sub_fill_70_rows_btn").assertDoesNotExist()
+    composeRule.onNodeWithTag("sub_enter_table_btn").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("fullscreen_spreadsheet_overlay").assertExists()
+    composeRule.onNodeWithTag("subject_spreadsheet_table").assertExists()
+    composeRule.onNodeWithTag("fullscreen_zoom_in_btn").performClick()
+    composeRule.onNodeWithTag("fullscreen_zoom_out_btn").performClick()
+    composeRule.onNodeWithTag("fullscreen_rotate_btn").performClick()
+    composeRule.onNodeWithTag("fullscreen_add_row_btn").performClick()
+    composeRule.onNodeWithTag("sub_row_0_t1").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("fullscreen_publish_btn").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sub_confirm_publish_dialog_btn").performClick()
     composeRule.waitForIdle()
+    assertEquals("2", publishedSemester)
     assertEquals("Chemistry", publishedSubject)
+    composeRule.onNodeWithTag("fullscreen_table_back_btn").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_step_6_sheet_container").assertExists()
 
-    // Step 3: Homeroom Teacher Mode 2 (Admin Summary + Add Subject)
+    // Step 3: Homeroom Teacher Mode 2 step-by-step (Year -> Semester -> Subjects -> Full-Screen Table)
     step.intValue = 3
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("teacher_mode_admin_archive_tab").performClick()
     composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hr_step_1_year_card").assertExists()
+    composeRule.onNodeWithTag("hr_archive_year_chip_2019").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hr_step_2_semester_card").assertExists()
+    composeRule.onNodeWithTag("hr_semester_chip_1").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hr_step_3_setup_card").assertExists()
     composeRule.onNodeWithTag("teacher_results_screen").performScrollToNode(hasTestTag("hr_add_subject_btn"))
     composeRule.onNodeWithTag("hr_add_subject_btn").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("hr_custom_subject_input").performTextInput("Civics")
     composeRule.onNodeWithTag("hr_confirm_add_subject_btn").performClick()
     composeRule.onNodeWithText("Civics").performScrollTo().assertExists()
+    composeRule.onNodeWithTag("hr_enter_table_btn").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("fullscreen_spreadsheet_overlay").assertExists()
+    composeRule.onNodeWithTag("homeroom_archive_spreadsheet_table").assertExists()
+    composeRule.onNodeWithTag("fullscreen_add_row_btn").performClick()
+    composeRule.onNodeWithTag("fullscreen_table_back_btn").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hr_step_3_setup_card").assertExists()
 
-    // Step 4: AdminDashboard Academic Archive step-by-step: Year (2019..2030) -> Grade -> Section -> Teacher Name + Subject
+    // Step 4: AdminDashboard Academic Archive step-by-step: Year -> Semester -> Grade -> Section -> Teacher Name + Subject + Full-Screen
     step.intValue = 4
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("admin_dashboard_screen").performScrollToNode(hasTestTag("admin_action_academic_archive"))
@@ -2017,16 +2053,252 @@ class ExampleRobolectricTest {
     composeRule.onNodeWithTag("archive_year_chip_2030").performScrollTo().assertExists()
     composeRule.onNodeWithTag("archive_year_chip_2019").performScrollTo().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("archive_step_2_grade_card").assertExists()
+    composeRule.onNodeWithTag("archive_step_2_semester_card").assertExists()
+    composeRule.onNodeWithTag("archive_semester_chip_1").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_step_3_grade_card").assertExists()
     composeRule.onNodeWithTag("archive_grade_chip_9").performScrollTo().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("archive_step_3_section_card").assertExists()
+    composeRule.onNodeWithTag("archive_step_4_section_card").assertExists()
     composeRule.onNodeWithTag("archive_section_chip_A").performScrollTo().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("archive_step_4_files_container").assertExists()
+    composeRule.onNodeWithTag("archive_step_5_files_container").assertExists()
     composeRule.onNodeWithTag("admin_dashboard_screen").performScrollToNode(hasTestTag("archive_subject_card_Physics"))
     composeRule.onNodeWithTag("archive_subject_card_Physics").assertExists()
     composeRule.onNodeWithText("👨‍🏫 መምህር፦ መምህር ዳዊት ተስፋዬ (TCH201) • 1 ተማሪዎች").assertExists()
+    composeRule.onNodeWithTag("archive_fullscreen_subject_btn_Physics").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("fullscreen_spreadsheet_overlay").assertExists()
+    composeRule.onNodeWithTag("fullscreen_table_back_btn").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_step_5_files_container").assertExists()
+  }
+
+  @Test
+  fun subjectTeacherImportsClassRosterOnStep5AndFullScreen() {
+    val teacher = com.example.data.model.SubjectTeacherEntity(
+      id = "t-roster",
+      teacherName = "መምህር ዳዊት ተስፋዬ",
+      accessCode = "TCH201"
+    )
+    val roster9A = listOf(
+      com.example.data.model.StudentEntity(id = "s-1", name = "አበበ በቀለ", grade = "9", section = "A"),
+      com.example.data.model.StudentEntity(id = "s-2", name = "ትግስት ኃይሉ", grade = "9", section = "A")
+    )
+    var savedRowsCount = 0
+
+    composeRule.setContent {
+      com.example.ui.screens.SubjectTeacherDashboardScreen(
+        teacher = teacher,
+        teacherSheets = emptyList(),
+        studentsForSectionFlow = { grade, section ->
+          if (grade == "9" && section == "A") kotlinx.coroutines.flow.flowOf(roster9A)
+          else kotlinx.coroutines.flow.flowOf(emptyList())
+        },
+        onSaveDraft = { _, _, _, _, _, rows -> savedRowsCount = rows.size },
+        onPublishSheet = { _, _, _, _, _, _, _ -> },
+        onLogout = {},
+        onBack = {}
+      )
+    }
+
+    composeRule.onNodeWithTag("sub_year_chip_2019").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_semester_chip_1").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_grade_chip_9").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_section_chip_A").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_subject_chip_Physics").performScrollTo().performClick()
+    composeRule.waitForIdle()
+
+    // Step 6 shows roster import button with count (2)
+    composeRule.onNodeWithTag("sub_import_roster_btn").performScrollTo().assertExists().performClick()
+    composeRule.waitForIdle()
+
+    // Open full-screen spreadsheet -> students imported & full-screen import button also present
+    composeRule.onNodeWithTag("sub_enter_table_btn").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("fullscreen_spreadsheet_overlay").assertExists()
+    composeRule.onNodeWithTag("fullscreen_import_roster_btn").assertExists().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("አበበ በቀለ").assertExists()
+    composeRule.onNodeWithText("ትግስት ኃይሉ").assertExists()
+
+    composeRule.onNodeWithTag("fullscreen_save_draft_btn").performClick()
+    composeRule.waitForIdle()
+    org.junit.Assert.assertEquals(2, savedRowsCount)
+  }
+
+  @Test
+  fun verifyMigration13To14AndSemester1VsSemester2Isolation() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val dbName = "mig_13_14_test.db"
+    app.deleteDatabase(dbName)
+    val sqliteDb = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(app.getDatabasePath(dbName), null)
+    try {
+      sqliteDb.execSQL(
+        "CREATE TABLE IF NOT EXISTS subject_grade_sheets (id TEXT NOT NULL PRIMARY KEY, academicYear TEXT NOT NULL, grade TEXT NOT NULL, section TEXT NOT NULL, subjectName TEXT NOT NULL, teacherId TEXT NOT NULL, teacherName TEXT NOT NULL, teacherCode TEXT NOT NULL, rowsJson TEXT NOT NULL, isPublished INTEGER NOT NULL, isLocked INTEGER NOT NULL, updatedAt INTEGER NOT NULL)"
+      )
+      sqliteDb.execSQL(
+        "CREATE TABLE IF NOT EXISTS homeroom_archive_sheets (id TEXT NOT NULL PRIMARY KEY, academicYear TEXT NOT NULL, grade TEXT NOT NULL, section TEXT NOT NULL, subjectsJson TEXT NOT NULL, rowsJson TEXT NOT NULL, isPublished INTEGER NOT NULL, isLocked INTEGER NOT NULL, updatedAt INTEGER NOT NULL)"
+      )
+      sqliteDb.execSQL(
+        "INSERT INTO subject_grade_sheets (id, academicYear, grade, section, subjectName, teacherId, teacherName, teacherCode, rowsJson, isPublished, isLocked, updatedAt) VALUES ('sub_legacy', '2019', '9', 'A', 'Physics', 't1', 'መምህር አበበ', 'TCH101', '[]', 1, 1, 1000)"
+      )
+      sqliteDb.execSQL(
+        "INSERT INTO homeroom_archive_sheets (id, academicYear, grade, section, subjectsJson, rowsJson, isPublished, isLocked, updatedAt) VALUES ('hr_legacy', '2019', '9', 'A', '[\"Physics\"]', '[]', 1, 1, 1000)"
+      )
+      val supportDb = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+        androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(app)
+          .name(dbName)
+          .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(14) {
+            override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {}
+            override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+          })
+          .build()
+      ).writableDatabase
+
+      SchoolDatabase.MIGRATION_13_14.migrate(supportDb)
+
+      supportDb.query("SELECT semester FROM subject_grade_sheets WHERE id = 'sub_legacy'").use { c ->
+        assertTrue(c.moveToFirst())
+        assertEquals("1", c.getString(0))
+      }
+      supportDb.query("SELECT semester FROM homeroom_archive_sheets WHERE id = 'hr_legacy'").use { c ->
+        assertTrue(c.moveToFirst())
+        assertEquals("1", c.getString(0))
+      }
+      supportDb.close()
+    } finally {
+      sqliteDb.close()
+      app.deleteDatabase(dbName)
+    }
+
+    // Verify Semester 1 and Semester 2 sheets are stored distinctly and filtered independently in Admin UI
+    val sem1Sub = com.example.data.model.SubjectGradeSheetEntity(
+      id = com.example.data.local.AcademicArchiveHelper.buildSubjectSheetId("2019", "9", "A", "Physics", "t1", "1"),
+      academicYear = "2019",
+      semester = "1",
+      grade = "9",
+      section = "A",
+      subjectName = "Physics",
+      teacherId = "t1",
+      teacherName = "መምህር 1ኛ",
+      teacherCode = "T1",
+      rowsJson = "[]",
+      isPublished = true,
+      isLocked = true
+    )
+    val sem2Sub = com.example.data.model.SubjectGradeSheetEntity(
+      id = com.example.data.local.AcademicArchiveHelper.buildSubjectSheetId("2019", "9", "A", "Mathematics", "t2", "2"),
+      academicYear = "2019",
+      semester = "2",
+      grade = "9",
+      section = "A",
+      subjectName = "Mathematics",
+      teacherId = "t2",
+      teacherName = "መምህር 2ኛ",
+      teacherCode = "T2",
+      rowsJson = "[]",
+      isPublished = true,
+      isLocked = true
+    )
+    assertTrue(sem1Sub.id != sem2Sub.id)
+
+    composeRule.setContent {
+      androidx.compose.foundation.layout.Column {
+        com.example.ui.screens.AdminAcademicArchiveContent(
+          subjectSheets = listOf(sem1Sub, sem2Sub),
+          homeroomSheets = emptyList(),
+          onDeleteSubjectSheet = {},
+          onDeleteHomeroomSheet = {}
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag("archive_year_chip_2019").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_semester_chip_2").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_grade_chip_9").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_section_chip_A").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("archive_subject_card_Mathematics").assertExists()
+    composeRule.onNodeWithTag("archive_subject_card_Physics").assertDoesNotExist()
+  }
+
+  @Test
+  fun largeSpreadsheetStressTest_75Rows_rendersAndZoomsSmoothly() {
+    val seventyFiveSubjectRows = (1..75).map { idx ->
+      com.example.data.local.SubjectStudentRow(
+        id = "stress-sub-$idx",
+        rowNo = idx,
+        studentName = "ተማሪ $idx",
+        sex = if (idx % 2 == 0) "ሴ" else "ወ",
+        age = "16",
+        test1 = "5",
+        test2 = "4",
+        groupAssign = "9",
+        test3 = "8",
+        test4 = "9",
+        total40 = "35",
+        final60 = "50",
+        total100 = "85"
+      )
+    }
+    val all14Subjects = com.example.data.local.AcademicArchiveHelper.DEFAULT_SUBJECTS
+    val seventyFiveHomeroomRows = (1..75).map { idx ->
+      com.example.data.local.HomeroomArchiveRow(
+        id = "stress-hr-$idx",
+        rowNo = idx,
+        studentName = "ተማሪ $idx",
+        scores = all14Subjects.associateWith { "85" },
+        totalScore = "1190",
+        averageScore = "85",
+        rank = idx.toString()
+      )
+    }
+
+    val mode = androidx.compose.runtime.mutableIntStateOf(0)
+    composeRule.setContent {
+      if (mode.intValue == 0) {
+        com.example.ui.components.FullScreenSubjectSpreadsheet(
+          title = "2019 • 9ኛ-A • Physics",
+          subtitle = "መምህር ሙከራ",
+          rows = seventyFiveSubjectRows,
+          editable = true,
+          isLocked = false,
+          onClose = {}
+        )
+      } else {
+        com.example.ui.components.FullScreenHomeroomSpreadsheet(
+          title = "2019 • 9ኛ-A ማጠቃለያ",
+          subtitle = "የስም ጠሪ",
+          subjects = all14Subjects,
+          rows = seventyFiveHomeroomRows,
+          editable = true,
+          isLocked = false,
+          onClose = {}
+        )
+      }
+    }
+
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("subject_spreadsheet_table").assertExists()
+    composeRule.onNodeWithTag("fullscreen_zoom_in_btn").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("fullscreen_zoom_out_btn").performClick()
+    composeRule.waitForIdle()
+
+    // Switch to 75-row x 14-subject Homeroom spreadsheet
+    mode.intValue = 1
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("homeroom_archive_spreadsheet_table").assertExists()
+    composeRule.onNodeWithTag("fullscreen_zoom_in_btn").performClick()
+    composeRule.waitForIdle()
   }
 }
 

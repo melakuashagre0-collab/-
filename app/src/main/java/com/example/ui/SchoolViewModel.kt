@@ -1164,9 +1164,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         subjectName: String,
         teacher: SubjectTeacherEntity,
         rows: List<SubjectStudentRow>,
+        semester: String = "1",
         onDone: (Boolean) -> Unit = {}
     ) {
         val cleanYear = academicYear.trim()
+        val cleanSemester = AcademicArchiveHelper.normalizeSemester(semester)
+        val semLabel = AcademicArchiveHelper.semesterLabel(cleanSemester)
         val cleanGrade = grade.trim()
         val cleanSection = section.trim().uppercase()
         val cleanSubject = subjectName.trim()
@@ -1191,7 +1194,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             grade = cleanGrade,
             section = cleanSection,
             subjectName = cleanSubject,
-            teacherId = teacher.id
+            teacherId = teacher.id,
+            semester = cleanSemester
         )
 
         viewModelScope.launch {
@@ -1199,7 +1203,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 dao.getSubjectGradeSheetById(sheetId)
             }
             if (existing?.isLocked == true) {
-                emitToast("🔒 ይህ የ$cleanYear ዓ.ም ($cleanGrade-$cleanSection $cleanSubject) ውጤት ቀድሞ ተልኳል፤ ማስተካከል አይቻልም።")
+                emitToast("🔒 ይህ የ$cleanYear ዓ.ም • $semLabel ($cleanGrade-$cleanSection $cleanSubject) ውጤት ቀድሞ ተልኳል፤ ማስተካከል አይቻልም።")
                 onDone(false)
                 return@launch
             }
@@ -1209,6 +1213,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             val entity = SubjectGradeSheetEntity(
                 id = sheetId,
                 academicYear = cleanYear,
+                semester = cleanSemester,
                 grade = cleanGrade,
                 section = cleanSection,
                 subjectName = cleanSubject,
@@ -1223,7 +1228,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             withContext(Dispatchers.IO) {
                 dao.insertSubjectGradeSheet(entity)
             }
-            emitToast("💾 ረቂቁ ($cleanSubject - $cleanGrade$cleanSection) በስልክ ተቀምጧል። ሲጨርሱ Publish ይጫኑ!")
+            emitToast("💾 ረቂቁ ($cleanSubject - $semLabel - $cleanGrade$cleanSection) በስልክ ተቀምጧል። ሲጨርሱ Publish ይጫኑ!")
             onDone(true)
         }
     }
@@ -1235,15 +1240,18 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         subjectName: String,
         teacher: SubjectTeacherEntity,
         rows: List<SubjectStudentRow>,
+        semester: String = "1",
         onPublished: () -> Unit = {}
     ) {
         if (_isArchiveCloudBusy.value) return
         val cleanYear = academicYear.trim()
+        val cleanSemester = AcademicArchiveHelper.normalizeSemester(semester)
+        val semLabel = AcademicArchiveHelper.semesterLabel(cleanSemester)
         val cleanGrade = grade.trim()
         val cleanSection = section.trim().uppercase()
         val cleanSubject = subjectName.trim()
         if (cleanYear.isEmpty() || cleanGrade.isEmpty() || cleanSection.isEmpty() || cleanSubject.isEmpty()) {
-            emitToast("እባክዎ ዓመተ ምህረት፣ ክፍል፣ ሴክሽን እና የትምህርት ዓይነት ይምረጡ።")
+            emitToast("እባክዎ ዓመተ ምህረት፣ ሴሚስተር፣ ክፍል፣ ሴክሽን እና የትምህርት ዓይነት ይምረጡ።")
             return
         }
         val validRows = rows
@@ -1259,7 +1267,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             grade = cleanGrade,
             section = cleanSection,
             subjectName = cleanSubject,
-            teacherId = teacher.id
+            teacherId = teacher.id,
+            semester = cleanSemester
         )
 
         viewModelScope.launch {
@@ -1277,6 +1286,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 val entity = SubjectGradeSheetEntity(
                     id = sheetId,
                     academicYear = cleanYear,
+                    semester = cleanSemester,
                     grade = cleanGrade,
                     section = cleanSection,
                     subjectName = cleanSubject,
@@ -1293,7 +1303,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     withContext(Dispatchers.IO) {
                         dao.insertSubjectGradeSheet(entity)
                     }
-                    emitToast("🚀 የ$cleanYear ዓ.ም $cleanGrade-$cleanSection ($cleanSubject) ውጤት በቋሚነት ለት/ቤት አስተዳዳሪ ተልኳል!")
+                    emitToast("🚀 የ$cleanYear ዓ.ም • $semLabel • $cleanGrade-$cleanSection ($cleanSubject) ውጤት በቋሚነት ለት/ቤት አስተዳዳሪ ተልኳል!")
                     onPublished()
                 } else {
                     val draftFallback = entity.copy(isPublished = false, isLocked = false)
@@ -1314,9 +1324,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         section: String,
         subjects: List<String>,
         rows: List<HomeroomArchiveRow>,
+        semester: String = "1",
         onDone: (Boolean) -> Unit = {}
     ) {
         val cleanYear = academicYear.trim()
+        val cleanSemester = AcademicArchiveHelper.normalizeSemester(semester)
+        val semLabel = AcademicArchiveHelper.semesterLabel(cleanSemester)
         val cleanGrade = grade.trim()
         val cleanSection = section.trim().uppercase()
         val cleanSubjects = subjects.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -1334,13 +1347,13 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val archiveId = AcademicArchiveHelper.buildHomeroomArchiveId(cleanYear, cleanGrade, cleanSection)
+        val archiveId = AcademicArchiveHelper.buildHomeroomArchiveId(cleanYear, cleanGrade, cleanSection, cleanSemester)
         viewModelScope.launch {
             val existing = withContext(Dispatchers.IO) {
-                dao.getHomeroomArchiveSheetDirect(cleanYear, cleanGrade, cleanSection)
+                dao.getHomeroomArchiveSheetDirect(cleanYear, cleanGrade, cleanSection, cleanSemester)
             }
             if (existing?.isLocked == true) {
-                emitToast("🔒 የ$cleanYear ዓ.ም ($cleanGrade-$cleanSection) ማጠቃለያ ቀድሞ ተልኳል፤ ማስተካከል አይቻልም።")
+                emitToast("🔒 የ$cleanYear ዓ.ም • $semLabel ($cleanGrade-$cleanSection) ማጠቃለያ ቀድሞ ተልኳል፤ ማስተካከል አይቻልም።")
                 onDone(false)
                 return@launch
             }
@@ -1351,6 +1364,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             val entity = HomeroomArchiveSheetEntity(
                 id = archiveId,
                 academicYear = cleanYear,
+                semester = cleanSemester,
                 grade = cleanGrade,
                 section = cleanSection,
                 subjectsJson = AcademicArchiveHelper.serializeSubjects(cleanSubjects),
@@ -1362,7 +1376,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             withContext(Dispatchers.IO) {
                 dao.insertHomeroomArchiveSheet(entity)
             }
-            emitToast("💾 የ$cleanYear ዓ.ም ማጠቃለያ ረቂቅ ተቀምጧል። ሲጨርሱ ወደ አስተዳዳሪው Publish ይጫኑ!")
+            emitToast("💾 የ$cleanYear ዓ.ም • $semLabel ማጠቃለያ ረቂቅ ተቀምጧል። ሲጨርሱ ወደ አስተዳዳሪው Publish ይጫኑ!")
             onDone(true)
         }
     }
@@ -1373,10 +1387,13 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         section: String,
         subjects: List<String>,
         rows: List<HomeroomArchiveRow>,
+        semester: String = "1",
         onPublished: () -> Unit = {}
     ) {
         if (_isArchiveCloudBusy.value) return
         val cleanYear = academicYear.trim()
+        val cleanSemester = AcademicArchiveHelper.normalizeSemester(semester)
+        val semLabel = AcademicArchiveHelper.semesterLabel(cleanSemester)
         val cleanGrade = grade.trim()
         val cleanSection = section.trim().uppercase()
         val cleanSubjects = subjects.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -1392,21 +1409,22 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val archiveId = AcademicArchiveHelper.buildHomeroomArchiveId(cleanYear, cleanGrade, cleanSection)
+        val archiveId = AcademicArchiveHelper.buildHomeroomArchiveId(cleanYear, cleanGrade, cleanSection, cleanSemester)
         viewModelScope.launch {
             _isArchiveCloudBusy.value = true
             try {
                 val existing = withContext(Dispatchers.IO) {
-                    dao.getHomeroomArchiveSheetDirect(cleanYear, cleanGrade, cleanSection)
+                    dao.getHomeroomArchiveSheetDirect(cleanYear, cleanGrade, cleanSection, cleanSemester)
                 }
                 if (existing?.isLocked == true) {
-                    emitToast("🔒 ይህ የ$cleanYear ዓ.ም የስም ጠሪ ማጠቃለያ ቀድሞ ተልኳል፤ ድጋሚ ማስተካከል አይቻልም።")
+                    emitToast("🔒 ይህ የ$cleanYear ዓ.ም • $semLabel የስም ጠሪ ማጠቃለያ ቀድሞ ተልኳል፤ ድጋሚ ማስተካከል አይቻልም።")
                     return@launch
                 }
                 val rankedRows = AcademicArchiveHelper.recomputeHomeroomRanks(validRows)
                 val entity = HomeroomArchiveSheetEntity(
                     id = archiveId,
                     academicYear = cleanYear,
+                    semester = cleanSemester,
                     grade = cleanGrade,
                     section = cleanSection,
                     subjectsJson = AcademicArchiveHelper.serializeSubjects(cleanSubjects),
@@ -1420,7 +1438,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     withContext(Dispatchers.IO) {
                         dao.insertHomeroomArchiveSheet(entity)
                     }
-                    emitToast("🚀 የ$cleanYear ዓ.ም የ$cleanGrade-$cleanSection ስም ጠሪ ማጠቃለያ በቋሚነት ለአስተዳዳሪው ተልኳል!")
+                    emitToast("🚀 የ$cleanYear ዓ.ም • $semLabel የ$cleanGrade-$cleanSection ስም ጠሪ ማጠቃለያ በቋሚነት ለአስተዳዳሪው ተልኳል!")
                     onPublished()
                 } else {
                     val draftFallback = entity.copy(isPublished = false, isLocked = false)
@@ -1445,8 +1463,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 dao.deleteSubjectGradeSheetById(sheet.id)
             }
             val remoteOk = SupabaseSyncService.deleteRemoteSubjectGradeSheet(sheet.id)
+            val semLabel = AcademicArchiveHelper.semesterLabel(sheet.semester)
             emitToast(
-                if (remoteOk) "🗑️ '${sheet.subjectName}' (${sheet.academicYear} ${sheet.grade}-${sheet.section}) ከቋሚ መዝገብ ተሰርዟል።"
+                if (remoteOk) "🗑️ '${sheet.subjectName}' (${sheet.academicYear} • $semLabel • ${sheet.grade}-${sheet.section}) ከቋሚ መዝገብ ተሰርዟል።"
                 else "🗑️ ከስልክ ተሰርዟል (ከሰርቨር ለማጥፋት ኢንተርኔት ያረጋግጡ)።"
             )
         }
@@ -1462,8 +1481,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 dao.deleteHomeroomArchiveSheetById(sheet.id)
             }
             val remoteOk = SupabaseSyncService.deleteRemoteHomeroomArchiveSheet(sheet.id)
+            val semLabel = AcademicArchiveHelper.semesterLabel(sheet.semester)
             emitToast(
-                if (remoteOk) "🗑️ የስም ጠሪ ማጠቃለያ (${sheet.academicYear} ${sheet.grade}-${sheet.section}) ከቋሚ መዝገብ ተሰርዟል።"
+                if (remoteOk) "🗑️ የስም ጠሪ ማጠቃለያ (${sheet.academicYear} • $semLabel • ${sheet.grade}-${sheet.section}) ከቋሚ መዝገብ ተሰርዟል።"
                 else "🗑️ ከስልክ ተሰርዟል (ከሰርቨር ለማጥፋት ኢንተርኔት ያረጋግጡ)።"
             )
         }
