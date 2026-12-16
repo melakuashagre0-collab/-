@@ -98,7 +98,24 @@ fun SubjectGradeSpreadsheetTable(
 
     var activeCellKey by remember { mutableStateOf<String?>(null) }
     val rowHeight = d(48f).coerceAtLeast(40.dp)
-    val totalTableWidth = d(if (editable) 804f else 756f)
+    val colIndexW = 42f
+    val colNameW = 172f
+    val colSexW = 54f
+    val colAgeW = 54f
+    val colT1W = 58f
+    val colT2W = 58f
+    val colGrpW = 64f
+    val colT3W = 60f
+    val colT4W = 60f
+    val col40W = 62f
+    val col60W = 62f
+    val col100W = 68f
+    val colDelW = if (editable) 48f else 0f
+    val totalTableWidth = d(
+        colIndexW + colNameW + colSexW + colAgeW +
+            colT1W + colT2W + colGrpW + colT3W + colT4W +
+            col40W + col60W + col100W + colDelW
+    )
 
     Surface(
         shape = if (isFullScreen) RoundedCornerShape(0.dp) else RoundedCornerShape(12.dp),
@@ -110,6 +127,7 @@ fun SubjectGradeSpreadsheetTable(
         Column(
             modifier = (if (isFullScreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                 .horizontalScroll(hScroll)
+                .padding(end = 8.dp)
         ) {
             // Sticky Header Row
             Row(
@@ -119,20 +137,20 @@ fun SubjectGradeSpreadsheetTable(
                     .padding(vertical = d(8f)),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TableHeaderCell("ተ.ቁ", d(42f), s(11f), TextAlign.Center)
-                TableHeaderCell("የተማሪ ስም (Name)", d(172f), s(11f), TextAlign.Start)
-                TableHeaderCell("ጾታ", d(54f), s(11f), TextAlign.Center)
-                TableHeaderCell("ዕድሜ", d(54f), s(11f), TextAlign.Center)
-                TableHeaderCell("T1 /5", d(58f), s(11f), TextAlign.Center)
-                TableHeaderCell("T2 /5", d(58f), s(11f), TextAlign.Center)
-                TableHeaderCell("Grp /10", d(64f), s(11f), TextAlign.Center)
-                TableHeaderCell("T3 /10", d(60f), s(11f), TextAlign.Center)
-                TableHeaderCell("T4 /10", d(60f), s(11f), TextAlign.Center)
-                TableHeaderCell("40%", d(62f), s(11f), TextAlign.Center)
-                TableHeaderCell("60%", d(62f), s(11f), TextAlign.Center)
-                TableHeaderCell("100%", d(60f), s(11f), TextAlign.Center)
+                TableHeaderCell("ተ.ቁ", d(colIndexW), s(11f), TextAlign.Center)
+                TableHeaderCell("የተማሪ ስም (Name)", d(colNameW), s(11f), TextAlign.Start)
+                TableHeaderCell("ጾታ", d(colSexW), s(11f), TextAlign.Center)
+                TableHeaderCell("ዕድሜ", d(colAgeW), s(11f), TextAlign.Center)
+                TableHeaderCell("T1 /5", d(colT1W), s(11f), TextAlign.Center)
+                TableHeaderCell("T2 /5", d(colT2W), s(11f), TextAlign.Center)
+                TableHeaderCell("Grp /10", d(colGrpW), s(11f), TextAlign.Center)
+                TableHeaderCell("T3 /10", d(colT3W), s(11f), TextAlign.Center)
+                TableHeaderCell("T4 /10", d(colT4W), s(11f), TextAlign.Center)
+                TableHeaderCell("40%", d(col40W), s(11f), TextAlign.Center)
+                TableHeaderCell("60%", d(col60W), s(11f), TextAlign.Center)
+                TableHeaderCell("100%", d(col100W), s(11f), TextAlign.Center)
                 if (editable) {
-                    TableHeaderCell("", d(48f), s(11f), TextAlign.Center)
+                    TableHeaderCell("", d(colDelW), s(11f), TextAlign.Center)
                 }
             }
 
@@ -419,7 +437,7 @@ private fun SubjectStudentRowItem(
             onValueChange = { v -> onRowChange(index, row.copy(final60 = v.take(5))) }
         )
 
-        TableCellBox(d(60f), rowHeight, gridBorder, bgHighlight = summaryBg) {
+        TableCellBox(d(68f), rowHeight, gridBorder, bgHighlight = summaryBg) {
             Text(
                 text = row.total100.ifBlank { "-" },
                 fontSize = s(12f),
@@ -498,6 +516,7 @@ fun HomeroomArchiveSpreadsheetTable(
         Column(
             modifier = (if (isFullScreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                 .horizontalScroll(hScroll)
+                .padding(end = 8.dp)
         ) {
             Row(
                 modifier = Modifier

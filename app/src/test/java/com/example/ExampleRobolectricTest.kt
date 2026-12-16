@@ -2300,6 +2300,64 @@ class ExampleRobolectricTest {
     composeRule.onNodeWithTag("fullscreen_zoom_in_btn").performClick()
     composeRule.waitForIdle()
   }
+
+  @Test
+  fun subjectSpreadsheetTable_scrollsToEnd_shows100PercentColumnCompletely() {
+    val sampleRows = listOf(
+      com.example.data.local.SubjectStudentRow(
+        id = "row-100-check",
+        rowNo = 1,
+        studentName = "አበበ ከበደ",
+        sex = "ወ",
+        age = "16",
+        test1 = "5",
+        test2 = "5",
+        groupAssign = "10",
+        test3 = "10",
+        test4 = "10",
+        total40 = "40",
+        final60 = "60",
+        total100 = "100"
+      )
+    )
+    val isEditable = androidx.compose.runtime.mutableStateOf(false)
+    composeRule.setContent {
+      androidx.compose.foundation.layout.Box(
+        modifier = androidx.compose.ui.Modifier.size(width = 360.dp, height = 640.dp)
+      ) {
+        com.example.ui.components.SubjectGradeSpreadsheetTable(
+          rows = sampleRows,
+          editable = isEditable.value,
+          isFullScreen = false
+        )
+      }
+    }
+
+    composeRule.waitForIdle()
+    // Scroll horizontally to the end of the read-only Admin/Viewer table and verify 100% header + cell are fully visible
+    composeRule.onNodeWithText("100%").performScrollTo()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("100%").assertIsDisplayed()
+    val header100Bounds = composeRule.onNodeWithText("100%").getBoundsInRoot()
+    assertTrue(
+      "Expected 100% header to remain unclipped (>= 50dp wide), got ${header100Bounds.right - header100Bounds.left}",
+      (header100Bounds.right - header100Bounds.left) >= 50.dp
+    )
+    composeRule.onNodeWithTag("sub_row_0_100").performScrollTo()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_row_0_100").assertIsDisplayed()
+    composeRule.onNodeWithTag("sub_row_0_100").assertTextEquals("100")
+
+    // Also verify editable mode shows 100% cleanly without clipping
+    isEditable.value = true
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("100%").performScrollTo()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("100%").assertIsDisplayed()
+    composeRule.onNodeWithTag("sub_row_0_100").performScrollTo()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sub_row_0_100").assertIsDisplayed()
+  }
 }
 
 private class MockSupabasePostgrestServer {
