@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.AssignmentInd
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
@@ -121,6 +122,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.UploadProgressState
 import com.example.ui.AnnouncementUploadProgressState
 import com.example.util.PdfHelper
+import com.example.util.WordDocHelper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -201,6 +203,8 @@ fun AdminDashboardScreen(
     onDeleteStudent: (StudentEntity) -> Unit,
     onAddAnnouncement: (String, String, String, String, Boolean, Uri?, String?, Int, Context) -> Unit,
     onUpdateAnnouncement: (String, String, String, String, String, Uri?) -> Unit,
+    onAddAnnouncementWithWord: ((String, String, String, String, Boolean, Uri?, String?, Int, Uri?, Context) -> Unit)? = null,
+    onUpdateAnnouncementWithWord: ((String, String, String, String, String, Uri?, Uri?) -> Unit)? = null,
     onDeleteAnnouncement: (String) -> Unit,
     onAddRule: (String, String, Context) -> Unit,
     onUpdateRule: (String, String, String, Context) -> Unit,
@@ -283,6 +287,9 @@ fun AdminDashboardScreen(
     var editingAnnId by remember { mutableStateOf<String?>(null) }
     var selectedAnnImageUri by remember { mutableStateOf<Uri?>(null) }
     var selectedAnnImageName by remember { mutableStateOf<String?>(null) }
+    var selectedAnnWordUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedAnnWordName by remember { mutableStateOf<String?>(null) }
+    var selectedAnnWordSize by remember { mutableStateOf<String?>(null) }
 
     // Voice announcement recording & preview state
     val uiScope = rememberCoroutineScope()
@@ -399,6 +406,24 @@ fun AdminDashboardScreen(
         if (uri != null) {
             selectedAnnImageUri = uri
             selectedAnnImageName = PdfHelper.getFileName(context, uri)
+        }
+    }
+
+    val wordDocPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            if (WordDocHelper.isWordDocument(context, uri)) {
+                selectedAnnWordUri = uri
+                selectedAnnWordName = WordDocHelper.getFileName(context, uri)
+                selectedAnnWordSize = WordDocHelper.getFileSizeFormatted(context, uri)
+            } else {
+                Toast.makeText(
+                    context,
+                    "እባክዎ .doc ወይም .docx የWord ፋይል ብቻ ይምረጡ!",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -1608,6 +1633,108 @@ fun AdminDashboardScreen(
                             )
                         }
 
+                        // Word Document Picker for Announcement (.doc, .docx)
+                        OutlinedButton(
+                            onClick = { wordDocPickerLauncher.launch(WordDocHelper.WORD_MIME_TYPES) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_ann_word_picker_btn"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selectedAnnWordUri != null) Color(0xFF16A34A) else Color(0xFF1D4ED8)
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Description,
+                                contentDescription = "የWord ፋይል ምረጥ",
+                                tint = if (selectedAnnWordUri != null) Color(0xFF16A34A) else Color(0xFF1D4ED8)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (selectedAnnWordUri != null) {
+                                    "📄 የWord ፋይል ተመርጧል (ቀይር)"
+                                } else {
+                                    "📄 የWord ፋይል አያይዝ (.doc, .docx)"
+                                },
+                                color = if (selectedAnnWordUri != null) Color(0xFF16A34A) else Color(0xFF1D4ED8),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        if (selectedAnnWordUri != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFEFF6FF),
+                                border = BorderStroke(1.dp, Color(0xFF93C5FD)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_ann_word_preview")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFF1D4ED8),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = WordDocHelper.getExtensionLabel(selectedAnnWordName),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                        Column {
+                                            Text(
+                                                text = selectedAnnWordName ?: "document.docx",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF1E3A8A),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${selectedAnnWordSize ?: "Word ፋይል"} • ለተማሪዎች የሚላክ",
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF1D4ED8)
+                                            )
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = {
+                                            selectedAnnWordUri = null
+                                            selectedAnnWordName = null
+                                            selectedAnnWordSize = null
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("admin_ann_word_remove_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "የWord ፋይሉን አጥፋ",
+                                            tint = SchoolError,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (selectedAnnImageUri != null) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -2087,26 +2214,68 @@ fun AdminDashboardScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            val canSubmitAnnouncement = !announcementUploadProgress.isUploading &&
+                                !isRecordingVoice &&
+                                annTitle.isNotBlank() &&
+                                (editingAnnId != null ||
+                                    annText.isNotBlank() ||
+                                    selectedAnnImageUri != null ||
+                                    recordedVoiceFilePath != null ||
+                                    selectedAnnWordUri != null)
                             Button(
                                 onClick = {
-                                    if (annTitle.isNotBlank() && (editingAnnId != null || annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)) {
+                                    if (canSubmitAnnouncement) {
                                         voicePlayer.release()
                                         isVoicePreviewPlaying = false
                                         if (editingAnnId != null) {
-                                            onUpdateAnnouncement(editingAnnId!!, annTitle, annText, annGrade, annSection, selectedAnnImageUri)
+                                            if (onUpdateAnnouncementWithWord != null) {
+                                                onUpdateAnnouncementWithWord(
+                                                    editingAnnId!!,
+                                                    annTitle,
+                                                    annText,
+                                                    annGrade,
+                                                    annSection,
+                                                    selectedAnnImageUri,
+                                                    selectedAnnWordUri
+                                                )
+                                            } else {
+                                                onUpdateAnnouncement(
+                                                    editingAnnId!!,
+                                                    annTitle,
+                                                    annText,
+                                                    annGrade,
+                                                    annSection,
+                                                    selectedAnnImageUri
+                                                )
+                                            }
                                             editingAnnId = null
                                         } else {
-                                            onAddAnnouncement(
-                                                annTitle,
-                                                annText,
-                                                annGrade,
-                                                annSection,
-                                                annSendNotif,
-                                                selectedAnnImageUri,
-                                                recordedVoiceFilePath,
-                                                recordedVoiceDurationSec,
-                                                context
-                                            )
+                                            if (onAddAnnouncementWithWord != null) {
+                                                onAddAnnouncementWithWord(
+                                                    annTitle,
+                                                    annText,
+                                                    annGrade,
+                                                    annSection,
+                                                    annSendNotif,
+                                                    selectedAnnImageUri,
+                                                    recordedVoiceFilePath,
+                                                    recordedVoiceDurationSec,
+                                                    selectedAnnWordUri,
+                                                    context
+                                                )
+                                            } else {
+                                                onAddAnnouncement(
+                                                    annTitle,
+                                                    annText,
+                                                    annGrade,
+                                                    annSection,
+                                                    annSendNotif,
+                                                    selectedAnnImageUri,
+                                                    recordedVoiceFilePath,
+                                                    recordedVoiceDurationSec,
+                                                    context
+                                                )
+                                            }
                                         }
                                         annTitle = ""
                                         annText = ""
@@ -2114,6 +2283,9 @@ fun AdminDashboardScreen(
                                         annSection = "all"
                                         selectedAnnImageUri = null
                                         selectedAnnImageName = null
+                                        selectedAnnWordUri = null
+                                        selectedAnnWordName = null
+                                        selectedAnnWordSize = null
                                         recordedVoiceFilePath = null
                                         recordedVoiceDurationSec = 0
                                         hitMaxRecordingLimit = false
@@ -2127,7 +2299,7 @@ fun AdminDashboardScreen(
                                     .testTag("admin_publish_announcement_btn"),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                                enabled = !announcementUploadProgress.isUploading && !isRecordingVoice && annTitle.isNotBlank() && (editingAnnId != null || annText.isNotBlank() || selectedAnnImageUri != null || recordedVoiceFilePath != null)
+                                enabled = canSubmitAnnouncement
                             ) {
                                 Text(if (editingAnnId == null) "📤 ተማሪዎች ልቀቅ (Post)" else "አስተካክለው አስቀምጥ", fontWeight = FontWeight.Bold)
                             }
@@ -2142,6 +2314,9 @@ fun AdminDashboardScreen(
                                         annSection = "all"
                                         selectedAnnImageUri = null
                                         selectedAnnImageName = null
+                                        selectedAnnWordUri = null
+                                        selectedAnnWordName = null
+                                        selectedAnnWordSize = null
                                     },
                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                     shape = RoundedCornerShape(10.dp)
@@ -2272,6 +2447,16 @@ fun AdminDashboardScreen(
                                 text = "🎙️ የድምፅ መልዕክት (${VoiceHelper.formatDuration(ann.voiceDurationSec)}) ተያይዟል",
                                 fontSize = 11.sp,
                                 color = SchoolPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (!ann.wordDocUrl.isNullOrBlank() || !ann.localWordPath.isNullOrBlank() || !ann.wordFileName.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val sizeNote = ann.wordFileSize?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                            Text(
+                                text = "📄 Word ፋይል፦ ${ann.wordFileName ?: "document.docx"}$sizeNote",
+                                fontSize = 11.sp,
+                                color = Color(0xFF1D4ED8),
                                 fontWeight = FontWeight.SemiBold
                             )
                         }

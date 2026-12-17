@@ -93,12 +93,14 @@ import com.example.ui.AnnouncementMediaDownloadState
 import com.example.ui.components.AnnouncementFullScreenImageDialog
 import com.example.ui.components.AnnouncementPhotoAttachment
 import com.example.ui.components.AnnouncementVoicePlayerBar
+import com.example.ui.components.AnnouncementWordDocAttachment
 import com.example.ui.components.AppUpdateDialog
 import com.example.util.AppUpdateStatus
 import com.example.util.AppUpdateUiState
 import com.example.util.AppUpdater
 import com.example.util.UiPerformanceUtils
 import com.example.util.VoicePlayerManager
+import com.example.util.WordDocHelper
 import com.example.util.rememberFileExists
 
 private val CompactHomeTextStyle = TextStyle(
@@ -115,8 +117,10 @@ fun HomeScreen(
     announcements: List<AnnouncementEntity>,
     photoDownloadProgressMap: Map<String, AnnouncementMediaDownloadState> = emptyMap(),
     voiceDownloadProgressMap: Map<String, AnnouncementMediaDownloadState> = emptyMap(),
+    wordDownloadProgressMap: Map<String, AnnouncementMediaDownloadState> = emptyMap(),
     onDownloadPhoto: (AnnouncementEntity, Context, (String) -> Unit) -> Unit = { _, _, _ -> },
     onDownloadVoice: (AnnouncementEntity, Context, (String) -> Unit) -> Unit = { _, _, _ -> },
+    onDownloadWord: (AnnouncementEntity, Context, (String) -> Unit) -> Unit = { _, _, _ -> },
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     onThemeChange: (ThemeMode) -> Unit = {},
     appLanguage: AppLanguage = LocalAppLanguage.current,
@@ -693,6 +697,7 @@ fun HomeScreen(
                     isCompact = true,
                     photoDownloadState = photoDownloadProgressMap[item.id],
                     voiceDownloadState = voiceDownloadProgressMap[item.id],
+                    wordDownloadState = wordDownloadProgressMap[item.id],
                     isVoicePlaying = playingVoiceId == item.id && isVoicePlaying,
                     isActiveVoicePlayer = playingVoiceId == item.id,
                     voiceCurrentPosMsProvider = { if (playingVoiceId == item.id) voiceCurrentPosMs else 0 },
@@ -704,6 +709,12 @@ fun HomeScreen(
                     },
                     onOpenLocalPhoto = { localPath ->
                         previewLocalPhotoPath = localPath
+                    },
+                    onDownloadWord = {
+                        onDownloadWord(item, context) { _ -> }
+                    },
+                    onOpenWordWith = { filePath, fileName ->
+                        WordDocHelper.openWordWithChooser(context, filePath, fileName)
                     },
                     onVoicePlayOrDownload = {
                         if (existingVoice != null) {
@@ -926,12 +937,15 @@ fun AnnouncementItemCard(
     isCompact: Boolean = false,
     photoDownloadState: AnnouncementMediaDownloadState? = null,
     voiceDownloadState: AnnouncementMediaDownloadState? = null,
+    wordDownloadState: AnnouncementMediaDownloadState? = null,
     isVoicePlaying: Boolean = false,
     isActiveVoicePlayer: Boolean = false,
     voiceCurrentPosMsProvider: () -> Int = { 0 },
     voiceTotalDurMsProvider: () -> Int = { 0 },
     onDownloadPhoto: () -> Unit = {},
     onOpenLocalPhoto: (String) -> Unit = {},
+    onDownloadWord: () -> Unit = {},
+    onOpenWordWith: (String, String) -> Unit = { _, _ -> },
     onVoicePlayOrDownload: () -> Unit = {},
     onVoiceSeekFraction: (Float) -> Unit = {}
 ) {
@@ -940,6 +954,7 @@ fun AnnouncementItemCard(
     val cardBorder = if (isDark) Color(0xFF334155) else Color(0xFFE2E8F0)
     val hasPhoto = !announcement.imageUrl.isNullOrBlank() || !announcement.localImagePath.isNullOrBlank()
     val hasVoice = !announcement.voiceUrl.isNullOrBlank() || !announcement.localVoicePath.isNullOrBlank()
+    val hasWord = !announcement.wordDocUrl.isNullOrBlank() || !announcement.localWordPath.isNullOrBlank() || !announcement.wordFileName.isNullOrBlank()
 
     Card(
         modifier = modifier
@@ -1041,6 +1056,16 @@ fun AnnouncementItemCard(
                         totalDurationMsProvider = voiceTotalDurMsProvider,
                         onPlayOrDownloadClick = onVoicePlayOrDownload,
                         onSeekFraction = onVoiceSeekFraction
+                    )
+                }
+
+                if (hasWord) {
+                    Spacer(modifier = Modifier.height(if (isCompact) 3.dp else 10.dp))
+                    AnnouncementWordDocAttachment(
+                        announcement = announcement,
+                        downloadState = wordDownloadState,
+                        onDownloadWord = onDownloadWord,
+                        onOpenWith = onOpenWordWith
                     )
                 }
 

@@ -42,7 +42,7 @@ import java.util.UUID
         SubjectGradeSheetEntity::class,
         HomeroomArchiveSheetEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class SchoolDatabase : RoomDatabase() {
@@ -179,6 +179,15 @@ abstract class SchoolDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15: Migration = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE announcements ADD COLUMN wordDocUrl TEXT")
+                db.execSQL("ALTER TABLE announcements ADD COLUMN wordFileName TEXT")
+                db.execSQL("ALTER TABLE announcements ADD COLUMN wordFileSize TEXT")
+                db.execSQL("ALTER TABLE announcements ADD COLUMN localWordPath TEXT")
+            }
+        }
+
         fun getInstance(context: Context): SchoolDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -187,7 +196,7 @@ abstract class SchoolDatabase : RoomDatabase() {
                     "wag_sium_school.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                     .fallbackToDestructiveMigration()
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
@@ -54,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -66,6 +70,7 @@ import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.SchoolMuted
 import com.example.ui.theme.SchoolPrimary
 import com.example.util.VoiceHelper
+import com.example.util.WordDocHelper
 import com.example.util.rememberFileExists
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -264,6 +269,200 @@ fun AnnouncementPhotoAttachment(
                             .clip(RoundedCornerShape(3.dp)),
                         color = Color(0xFFD97706),
                         trackColor = Color(0xFFFDE68A)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AnnouncementWordDocAttachment(
+    announcement: AnnouncementEntity,
+    downloadState: AnnouncementMediaDownloadState?,
+    onDownloadWord: () -> Unit,
+    onOpenWith: (filePath: String, displayFileName: String) -> Unit
+) {
+    val hasWord = !announcement.wordDocUrl.isNullOrBlank() ||
+        !announcement.localWordPath.isNullOrBlank() ||
+        !announcement.wordFileName.isNullOrBlank()
+    if (!hasWord) return
+
+    val lang = LocalAppLanguage.current
+    val displayName = announcement.wordFileName?.takeIf { it.isNotBlank() } ?: "document.docx"
+    val extBadge = remember(displayName) { WordDocHelper.getExtensionLabel(displayName) }
+    val localWordPath = announcement.localWordPath
+    val localFileExists = rememberFileExists(localWordPath, minBytes = 1L)
+    val isDownloading = downloadState?.isDownloading == true
+    val progress = downloadState?.progressPercent ?: 0
+
+    val wordBlue = Color(0xFF1D4ED8)
+    val wordBlueDark = Color(0xFF1E3A8A)
+    val cardBg = if (localFileExists) Color(0xFFF0FDF4) else Color(0xFFEFF6FF)
+    val cardBorder = if (localFileExists) Color(0xFF16A34A).copy(alpha = 0.5f) else wordBlue.copy(alpha = 0.35f)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("announcement_word_card_${announcement.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (localFileExists) Color(0xFFDCFCE7) else Color(0xFFDBEAFE),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Description,
+                            contentDescription = "Word ፋይል",
+                            tint = if (localFileExists) Color(0xFF15803D) else wordBlue,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = wordBlue
+                        ) {
+                            Text(
+                                text = extBadge,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                        if (!announcement.wordFileSize.isNullOrBlank()) {
+                            Text(
+                                text = announcement.wordFileSize,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = wordBlueDark
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    Text(
+                        text = displayName,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Color(0xFF0F172A),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("announcement_word_filename_${announcement.id}")
+                    )
+
+                    Text(
+                        text = when {
+                            isDownloading -> lang.pick("በማውረድ ላይ... $progress%", "Downloading... $progress%")
+                            localFileExists -> lang.pick("✅ ወርዷል — በፈለጉት መተግበሪያ ይክፈቱ", "✅ Downloaded — Open with any app")
+                            else -> lang.pick("ፋይሉን ለመክፈት መጀመሪያ Download ይንኩ", "Tap Download to save file")
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = if (isDownloading || localFileExists) FontWeight.SemiBold else FontWeight.Normal,
+                        color = when {
+                            isDownloading -> wordBlue
+                            localFileExists -> Color(0xFF15803D)
+                            else -> SchoolMuted
+                        }
+                    )
+                }
+            }
+
+            if (isDownloading) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { (progress.coerceIn(1, 100)) / 100f },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = wordBlue,
+                        trackColor = Color(0xFFDBEAFE)
+                    )
+                    Text(
+                        text = "$progress%",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = wordBlueDark
+                    )
+                }
+            } else if (localFileExists && !localWordPath.isNullOrBlank()) {
+                Button(
+                    onClick = { onOpenWith(localWordPath, displayName) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("open_with_word_btn_${announcement.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Open with",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Open with",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onDownloadWord,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = wordBlue),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("download_word_btn_${announcement.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = "Word ፋይል አውርድ",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = lang.pick("Download ($displayName)", "Download"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

@@ -75,8 +75,10 @@ import com.example.ui.AnnouncementMediaDownloadState
 import com.example.ui.components.AnnouncementFullScreenImageDialog
 import com.example.ui.components.AnnouncementPhotoAttachment
 import com.example.ui.components.AnnouncementVoicePlayerBar
+import com.example.ui.components.AnnouncementWordDocAttachment
 import com.example.util.UiPerformanceUtils
 import com.example.util.VoicePlayerManager
+import com.example.util.WordDocHelper
 import com.example.util.rememberFileExists
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,8 +87,10 @@ fun AnnouncementsScreen(
     announcements: List<AnnouncementEntity>,
     photoDownloadProgressMap: Map<String, AnnouncementMediaDownloadState> = emptyMap(),
     voiceDownloadProgressMap: Map<String, AnnouncementMediaDownloadState> = emptyMap(),
+    wordDownloadProgressMap: Map<String, AnnouncementMediaDownloadState> = emptyMap(),
     onDownloadPhoto: (AnnouncementEntity, Context, (String) -> Unit) -> Unit = { _, _, _ -> },
     onDownloadVoice: (AnnouncementEntity, Context, (String) -> Unit) -> Unit = { _, _, _ -> },
+    onDownloadWord: (AnnouncementEntity, Context, (String) -> Unit) -> Unit = { _, _, _ -> },
     isSyncing: Boolean = false,
     onTestNotification: () -> Unit,
     onRefresh: () -> Unit = {},
@@ -453,6 +457,20 @@ fun AnnouncementsScreen(
                                             ?: (item.voiceDurationSec.coerceAtLeast(1) * 1000)
                                         voiceTotalDurMs = estTotal
                                         voiceCurrentPosMs = (estTotal * frac.coerceIn(0f, 0.99f)).toInt()
+                                    }
+                                )
+                            }
+
+                            if (!item.wordDocUrl.isNullOrBlank() || !item.localWordPath.isNullOrBlank() || !item.wordFileName.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                AnnouncementWordDocAttachment(
+                                    announcement = item,
+                                    downloadState = wordDownloadProgressMap[item.id],
+                                    onDownloadWord = {
+                                        onDownloadWord(item, context) { _ -> }
+                                    },
+                                    onOpenWith = { filePath, fileName ->
+                                        WordDocHelper.openWordWithChooser(context, filePath, fileName)
                                     }
                                 )
                             }

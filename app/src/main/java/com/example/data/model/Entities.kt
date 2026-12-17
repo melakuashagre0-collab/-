@@ -40,6 +40,10 @@ data class AnnouncementEntity(
     val voiceUrl: String? = null,
     val localVoicePath: String? = null,
     val voiceDurationSec: Int = 0,
+    val wordDocUrl: String? = null,
+    val wordFileName: String? = null,
+    val wordFileSize: String? = null,
+    val localWordPath: String? = null,
     val targetGrade: String = "all", // "all", "9", "10", "11", "12"
     val targetSection: String = "all", // "all", "A"-"I"
     val createdAt: Long = System.currentTimeMillis(),

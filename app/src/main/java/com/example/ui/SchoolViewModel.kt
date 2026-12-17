@@ -35,6 +35,7 @@ import com.example.util.PdfHelper
 import com.example.util.UiPerformanceUtils
 import com.example.util.UpdateCheckOutcome
 import com.example.util.VoiceHelper
+import com.example.util.WordDocHelper
 import kotlinx.coroutines.Job
 import java.io.File
 import androidx.compose.runtime.Immutable
@@ -192,6 +193,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _voiceDownloadProgressMap = MutableStateFlow<Map<String, AnnouncementMediaDownloadState>>(emptyMap())
     val voiceDownloadProgressMap: StateFlow<Map<String, AnnouncementMediaDownloadState>> = _voiceDownloadProgressMap.asStateFlow()
+
+    private val _wordDownloadProgressMap = MutableStateFlow<Map<String, AnnouncementMediaDownloadState>>(emptyMap())
+    val wordDownloadProgressMap: StateFlow<Map<String, AnnouncementMediaDownloadState>> = _wordDownloadProgressMap.asStateFlow()
 
     private val _downloadProgressMap = MutableStateFlow<Map<String, DownloadProgressState>>(emptyMap())
     val downloadProgressMap: StateFlow<Map<String, DownloadProgressState>> = _downloadProgressMap.asStateFlow()
@@ -424,6 +428,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     it.isDownloading || it.errorMessage == null
                 }
                 _voiceDownloadProgressMap.value = _voiceDownloadProgressMap.value.filterValues {
+                    it.isDownloading || it.errorMessage == null
+                }
+                _wordDownloadProgressMap.value = _wordDownloadProgressMap.value.filterValues {
                     it.isDownloading || it.errorMessage == null
                 }
                 _downloadProgressMap.value = _downloadProgressMap.value.filterValues {
@@ -1617,27 +1624,33 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         imageUri: Uri? = null,
         voiceFilePath: String? = null,
         voiceDurationSec: Int = 0,
-        context: Context
+        context: Context,
+        wordUri: Uri? = null
     ) {
         val trimmedTitle = title.trim()
         val trimmedText = text.trim()
         val hasVoiceParam = !voiceFilePath.isNullOrBlank()
         val clampedDurationSec = voiceDurationSec.coerceIn(0, VoiceHelper.MAX_VOICE_DURATION_SEC)
 
-        if (trimmedTitle.isEmpty() || (trimmedText.isEmpty() && imageUri == null && !hasVoiceParam)) {
-            emitToast("እባክዎ የማስታወቂያውን ርዕስ እና መልዕክት፣ ፎቶ ወይም ድምጽ ያስገቡ።")
+        if (trimmedTitle.isEmpty() || (trimmedText.isEmpty() && imageUri == null && !hasVoiceParam && wordUri == null)) {
+            emitToast("እባክዎ የማስታወቂያውን ርዕስ እና መልዕክት፣ ፎቶ፣ ድምጽ ወይም Word ፋይል ያስገቡ።")
+            return
+        }
+
+        if (wordUri != null && !WordDocHelper.isWordDocument(context, wordUri)) {
+            emitToast("እባክዎ .doc ወይም .docx የWord ፋይል ብቻ ይምረጡ።")
             return
         }
 
         viewModelScope.launch {
-            val hasVoice = if (hasVoiceParam && voiceFilePath != null) {
+            val hasVoice = if (!voiceFilePath.isNullOrBlank()) {
                 withContext(Dispatchers.IO) { File(voiceFilePath).exists() }
             } else false
-            if (trimmedText.isEmpty() && imageUri == null && !hasVoice) {
-                emitToast("እባክዎ የማስታወቂያውን ርዕስ እና መልዕክት፣ ፎቶ ወይም ድምጽ ያስገቡ።")
+            if (trimmedText.isEmpty() && imageUri == null && !hasVoice && wordUri == null) {
+                emitToast("እባክዎ የማስታወቂያውን ርዕስ እና መልዕክት፣ ፎቶ፣ ድምጽ ወይም Word ፋይል ያስገቡ።")
                 return@launch
             }
-            val hasMedia = imageUri != null || hasVoice
+            val hasMedia = imageUri != null || hasVoice || wordUri != null
             try {
                 val annId = UUID.randomUUID().toString()
                 val now = System.currentTimeMillis()
@@ -1694,6 +1707,32 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
 
+                var processedWordUrl: String? = null
+                var processedWordName: String? = null
+                var processedWordSize: String? = null
+                if (wordUri != null) {
+                    val wordDoc = withContext(Dispatchers.IO) {
+                        WordDocHelper.processAndSaveWordDoc(context, wordUri, annId)
+                    }
+                    if (wordDoc == null) {
+                        _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                            isUploading = false,
+                            errorMessage = "የWord ፋይሉ ከ15MB በላይ ነው ወይም ሊነበብ አልቻለም"
+                        )
+                        emitToast("የWord ፋይሉን ማዘጋጀት አልተቻለም (ከ15MB በታች .doc/.docx መሆኑን ያረጋግጡ)።")
+                        return@launch
+                    }
+                    processedWordUrl = wordDoc.base64Payload
+                    processedWordName = wordDoc.fileName
+                    processedWordSize = wordDoc.fileSizeFormatted
+                    val pct = if (imageUri != null || hasVoice) 18 else 10
+                    _announcementUploadProgress.value = AnnouncementUploadProgressState(
+                        isUploading = true,
+                        progressPercent = pct,
+                        statusMessage = "📄 ${wordDoc.fileName} ተዘጋጅቷል... $pct%"
+                    )
+                }
+
                 val announcement = AnnouncementEntity(
                     id = annId,
                     title = trimmedTitle,
@@ -1703,6 +1742,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     voiceUrl = processedVoiceUrl,
                     localVoicePath = null,
                     voiceDurationSec = clampedDurationSec,
+                    wordDocUrl = processedWordUrl,
+                    wordFileName = processedWordName,
+                    wordFileSize = processedWordSize,
+                    localWordPath = null,
                     targetGrade = targetGrade,
                     targetSection = targetSection,
                     createdAt = now,
@@ -1723,18 +1766,23 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 // Store compact reference markers locally once synced
-                if (pushed && (processedImageUrl != null || processedVoiceUrl != null)) {
+                if (pushed && (processedImageUrl != null || processedVoiceUrl != null || processedWordUrl != null)) {
                     dao.updateAnnouncement(
                         announcement.copy(
                             imageUrl = if (processedImageUrl != null) "CHUNKED_IMG:$annId" else null,
-                            voiceUrl = if (processedVoiceUrl != null) "CHUNKED_VOICE:$annId" else null
+                            voiceUrl = if (processedVoiceUrl != null) "CHUNKED_VOICE:$annId" else null,
+                            wordDocUrl = if (processedWordUrl != null) "CHUNKED_WORD:$annId" else null
                         )
                     )
                 }
 
                 if (sendNotification) {
                     val hasImg = imageUri != null
+                    val hasWord = processedWordUrl != null
+                    val wordLabel = processedWordName ?: "Word ፋይል"
                     val notifMessage = when {
+                        hasWord && trimmedText.isNotBlank() -> "📄 $wordLabel — $trimmedText"
+                        hasWord -> "📄 $wordLabel አዲስ የWord ፋይል ተልኳል! አውርደው ይክፈቱ።"
                         hasVoice && hasImg && trimmedText.isNotBlank() -> "🎙️📷 $trimmedText"
                         hasVoice && trimmedText.isNotBlank() -> "🎙️ የድምፅ መልዕክት፦ $trimmedText"
                         hasImg && trimmedText.isNotBlank() -> "📷 ፎቶ፦ $trimmedText"
@@ -1770,6 +1818,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 val mediaTag = when {
+                    processedWordUrl != null -> " ከWord ፋይል (${processedWordName ?: ""}) ጋር"
                     processedVoiceUrl != null && processedImageUrl != null -> " ከድምፅና ፎቶ ጋር"
                     processedVoiceUrl != null -> " ከድምፅ መልዕክት ጋር"
                     processedImageUrl != null -> " ከፎቶ ጋር"
@@ -1807,7 +1856,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         targetGrade: String,
         targetSection: String,
         newImageUri: Uri? = null,
-        context: Context? = null
+        context: Context? = null,
+        newWordUri: Uri? = null
     ) {
         val trimmedTitle = title.trim()
         val trimmedText = text.trim()
@@ -1816,11 +1866,19 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             emitToast("እባክዎ የማስታወቂያውን ርዕስ ያስገቡ።")
             return
         }
+        if (newWordUri != null && context != null && !WordDocHelper.isWordDocument(context, newWordUri)) {
+            emitToast("እባክዎ .doc ወይም .docx የWord ፋይል ብቻ ይምረጡ።")
+            return
+        }
 
         viewModelScope.launch {
             val existing = allAnnouncements.value.find { it.id == id }
             var imageUrl = existing?.imageUrl
             var localImagePath = existing?.localImagePath
+            var wordDocUrl = existing?.wordDocUrl
+            var wordFileName = existing?.wordFileName
+            var wordFileSize = existing?.wordFileSize
+            var localWordPath = existing?.localWordPath
 
             if (newImageUri != null && context != null) {
                 val processed = withContext(Dispatchers.IO) {
@@ -1847,6 +1905,35 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
 
+            if (newWordUri != null && context != null) {
+                val wordDoc = withContext(Dispatchers.IO) {
+                    WordDocHelper.processAndSaveWordDoc(context, newWordUri, id)
+                }
+                if (wordDoc == null) {
+                    emitToast("የWord ፋይሉን ማዘጋጀት አልተቻለም (ከ15MB በታች .doc/.docx መሆኑን ያረጋግጡ)።")
+                    return@launch
+                }
+                wordDocUrl = wordDoc.base64Payload
+                wordFileName = wordDoc.fileName
+                wordFileSize = wordDoc.fileSizeFormatted
+                withContext(Dispatchers.IO) {
+                    try {
+                        val src = File(wordDoc.backupFilePath)
+                        val dest = File(
+                            WordDocHelper.getAnnouncementDocsDir(context),
+                            WordDocHelper.buildSafeDownloadFileName(id, wordDoc.fileName)
+                        )
+                        if (src.exists()) {
+                            src.copyTo(dest, overwrite = true)
+                            localWordPath = dest.absolutePath
+                            UiPerformanceUtils.markFileExists(dest.absolutePath, true)
+                        }
+                    } catch (_: Exception) {
+                        localWordPath = wordDoc.backupFilePath
+                    }
+                }
+            }
+
             val announcement = AnnouncementEntity(
                 id = id,
                 title = trimmedTitle,
@@ -1856,6 +1943,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 voiceUrl = existing?.voiceUrl,
                 localVoicePath = existing?.localVoicePath,
                 voiceDurationSec = existing?.voiceDurationSec ?: 0,
+                wordDocUrl = wordDocUrl,
+                wordFileName = wordFileName,
+                wordFileSize = wordFileSize,
+                localWordPath = localWordPath,
                 targetGrade = targetGrade,
                 targetSection = targetSection,
                 createdAt = existing?.createdAt ?: System.currentTimeMillis(),
@@ -1863,11 +1954,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             )
             dao.updateAnnouncement(announcement)
             val pushed = SupabaseSyncService.pushAnnouncement(announcement)
-            if (pushed && (imageUrl != null || announcement.voiceUrl != null)) {
+            if (pushed && (imageUrl != null || announcement.voiceUrl != null || wordDocUrl != null)) {
                 dao.updateAnnouncement(
                     announcement.copy(
                         imageUrl = if (imageUrl != null) "CHUNKED_IMG:$id" else null,
-                        voiceUrl = if (announcement.voiceUrl != null) "CHUNKED_VOICE:$id" else null
+                        voiceUrl = if (announcement.voiceUrl != null) "CHUNKED_VOICE:$id" else null,
+                        wordDocUrl = if (wordDocUrl != null) "CHUNKED_WORD:$id" else null
                     )
                 )
             }
@@ -1888,8 +1980,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     com.example.util.UiPerformanceUtils.invalidateFileCache(it)
                     try { File(it).delete() } catch (_: Exception) {}
                 }
+                existing?.localWordPath?.let {
+                    com.example.util.UiPerformanceUtils.invalidateFileCache(it)
+                    try { File(it).delete() } catch (_: Exception) {}
+                }
                 try { File(ImageHelper.getAnnouncementImagesDir(appCtx), "ann_img_backup_${id}.jpg").delete() } catch (_: Exception) {}
                 try { File(VoiceHelper.getAnnouncementVoicesDir(appCtx), "ann_voc_backup_${id}.m4a").delete() } catch (_: Exception) {}
+                try { File(WordDocHelper.getAnnouncementDocsDir(appCtx), "ann_doc_backup_${id}.doc").delete() } catch (_: Exception) {}
+                try { File(WordDocHelper.getAnnouncementDocsDir(appCtx), "ann_doc_backup_${id}.docx").delete() } catch (_: Exception) {}
             }
             dao.deleteAnnouncementById(id)
             SupabaseSyncService.deleteRemoteAnnouncement(id)
@@ -2189,6 +2287,161 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
                 emitToast("❌ ድምጹን በማውረድ ላይ ችግር አጋጥሟል።")
+            }
+        }
+    }
+
+    /**
+     * Student Word document (.doc / .docx) download with smooth visible 1% - 100% progress tracking.
+     * Saves cleanly inside app filesDir/announcement_docs so students can immediately tap "Open with".
+     */
+    fun downloadAnnouncementWord(
+        announcement: AnnouncementEntity,
+        context: Context,
+        onDownloaded: (String) -> Unit = {}
+    ) {
+        if (_wordDownloadProgressMap.value[announcement.id]?.isDownloading == true) return
+
+        viewModelScope.launch {
+            try {
+                val existingPath = announcement.localWordPath
+                val alreadyReady = withContext(Dispatchers.IO) {
+                    !existingPath.isNullOrBlank() && File(existingPath).exists() && File(existingPath).length() > 0L
+                }
+                if (alreadyReady && existingPath != null) {
+                    UiPerformanceUtils.markFileExists(existingPath, true)
+                    onDownloaded(existingPath)
+                    return@launch
+                }
+
+                val ext = WordDocHelper.getExtension(announcement.wordFileName)
+                val destFile = withContext(Dispatchers.IO) {
+                    File(
+                        WordDocHelper.getAnnouncementDocsDir(context),
+                        WordDocHelper.buildSafeDownloadFileName(announcement.id, announcement.wordFileName)
+                    )
+                }
+                val backupFile = withContext(Dispatchers.IO) {
+                    File(
+                        WordDocHelper.getAnnouncementDocsDir(context),
+                        "ann_doc_backup_${announcement.id}.$ext"
+                    )
+                }
+
+                _wordDownloadProgressMap.value = _wordDownloadProgressMap.value + (
+                    announcement.id to AnnouncementMediaDownloadState(
+                        announcementId = announcement.id,
+                        isDownloading = true,
+                        progressPercent = 1
+                    )
+                )
+
+                var latestNetworkPct = 1
+                var networkFinished = false
+
+                val tickerJob = launch {
+                    var displayed = 1
+                    while (!networkFinished) {
+                        val ceiling = maxOf(displayed, latestNetworkPct).coerceAtMost(85)
+                        if (displayed < ceiling) {
+                            displayed = (displayed + 2).coerceAtMost(ceiling)
+                            _wordDownloadProgressMap.value = _wordDownloadProgressMap.value + (
+                                announcement.id to AnnouncementMediaDownloadState(
+                                    announcementId = announcement.id,
+                                    isDownloading = true,
+                                    progressPercent = displayed
+                                )
+                            )
+                        } else if (displayed < 65) {
+                            displayed += 1
+                            _wordDownloadProgressMap.value = _wordDownloadProgressMap.value + (
+                                announcement.id to AnnouncementMediaDownloadState(
+                                    announcementId = announcement.id,
+                                    isDownloading = true,
+                                    progressPercent = displayed
+                                )
+                            )
+                        }
+                        kotlinx.coroutines.delay(24L)
+                    }
+                }
+
+                val savedPath = withContext(Dispatchers.IO) {
+                    if (destFile.exists() && destFile.length() > 0L) {
+                        latestNetworkPct = 85
+                        return@withContext destFile.absolutePath
+                    }
+
+                    val rawWordPayload: String? = if (announcement.wordDocUrl?.startsWith("CHUNKED_WORD:") == true) {
+                        SupabaseSyncService.fetchRemoteAnnouncementMedia("WORD_${announcement.id}") { cur, total ->
+                            val pct = ((cur.toFloat() / total.coerceAtLeast(1)) * 80f + 5f).toInt().coerceIn(5, 85)
+                            if (pct > latestNetworkPct) latestNetworkPct = pct
+                        }
+                    } else {
+                        announcement.wordDocUrl
+                    }
+
+                    val bytes = WordDocHelper.decodeBase64ToBytes(rawWordPayload)
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        destFile.writeBytes(bytes)
+                        destFile.absolutePath
+                    } else if (backupFile.exists() && backupFile.length() > 0L) {
+                        backupFile.copyTo(destFile, overwrite = true)
+                        destFile.absolutePath
+                    } else {
+                        null
+                    }
+                }
+
+                networkFinished = true
+                tickerJob.join()
+
+                if (savedPath != null) {
+                    val startPct = (_wordDownloadProgressMap.value[announcement.id]?.progressPercent ?: 70).coerceIn(10, 96)
+                    for (p in startPct..100 step 4) {
+                        _wordDownloadProgressMap.value = _wordDownloadProgressMap.value + (
+                            announcement.id to AnnouncementMediaDownloadState(
+                                announcementId = announcement.id,
+                                isDownloading = true,
+                                progressPercent = p.coerceAtMost(99)
+                            )
+                        )
+                        kotlinx.coroutines.delay(20L)
+                    }
+
+                    UiPerformanceUtils.markFileExists(savedPath, true)
+                    dao.updateAnnouncementLocalWord(announcement.id, savedPath)
+                    _wordDownloadProgressMap.value = _wordDownloadProgressMap.value + (
+                        announcement.id to AnnouncementMediaDownloadState(
+                            announcementId = announcement.id,
+                            isDownloading = false,
+                            progressPercent = 100,
+                            isCompleted = true
+                        )
+                    )
+                    emitToast("✅ ${announcement.wordFileName ?: "Word ፋይል"} ወርዷል — Open with ይንኩ!")
+                    onDownloaded(savedPath)
+                } else {
+                    _wordDownloadProgressMap.value = _wordDownloadProgressMap.value + (
+                        announcement.id to AnnouncementMediaDownloadState(
+                            announcementId = announcement.id,
+                            isDownloading = false,
+                            progressPercent = 0,
+                            errorMessage = "Word ፋይሉን ማውረድ አልተቻለም"
+                        )
+                    )
+                    emitToast("❌ Word ፋይሉን ከሰርቨር ማውረድ አልተቻለም። እባክዎ ኢንተርኔትዎን ያረጋግጡ።")
+                }
+            } catch (e: Exception) {
+                _wordDownloadProgressMap.value = _wordDownloadProgressMap.value + (
+                    announcement.id to AnnouncementMediaDownloadState(
+                        announcementId = announcement.id,
+                        isDownloading = false,
+                        progressPercent = 0,
+                        errorMessage = e.localizedMessage
+                    )
+                )
+                emitToast("❌ Word ፋይሉን በማውረድ ላይ ችግር አጋጥሟል።")
             }
         }
     }

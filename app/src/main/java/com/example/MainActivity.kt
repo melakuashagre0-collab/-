@@ -337,17 +337,22 @@ fun MainAppContent(
                     val announcements by viewModel.allAnnouncements.collectAsStateWithLifecycle()
                     val photoDownloadMap by viewModel.photoDownloadProgressMap.collectAsStateWithLifecycle()
                     val voiceDownloadMap by viewModel.voiceDownloadProgressMap.collectAsStateWithLifecycle()
+                    val wordDownloadMap by viewModel.wordDownloadProgressMap.collectAsStateWithLifecycle()
                     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
 
                     HomeScreen(
                         announcements = announcements,
                         photoDownloadProgressMap = photoDownloadMap,
                         voiceDownloadProgressMap = voiceDownloadMap,
+                        wordDownloadProgressMap = wordDownloadMap,
                         onDownloadPhoto = { ann, ctx, onDone ->
                             viewModel.downloadAnnouncementPhoto(ann, ctx, onDone)
                         },
                         onDownloadVoice = { ann, ctx, onReady ->
                             viewModel.downloadAnnouncementVoice(ann, ctx, onReady)
+                        },
+                        onDownloadWord = { ann, ctx, onDone ->
+                            viewModel.downloadAnnouncementWord(ann, ctx, onDone)
                         },
                         themeMode = themeMode,
                         onThemeChange = { viewModel.setThemeMode(it) },
@@ -433,15 +438,20 @@ fun MainAppContent(
                     val announcements by viewModel.allAnnouncements.collectAsStateWithLifecycle()
                     val photoDownloadMap by viewModel.photoDownloadProgressMap.collectAsStateWithLifecycle()
                     val voiceDownloadMap by viewModel.voiceDownloadProgressMap.collectAsStateWithLifecycle()
+                    val wordDownloadMap by viewModel.wordDownloadProgressMap.collectAsStateWithLifecycle()
                     AnnouncementsScreen(
                         announcements = announcements,
                         photoDownloadProgressMap = photoDownloadMap,
                         voiceDownloadProgressMap = voiceDownloadMap,
+                        wordDownloadProgressMap = wordDownloadMap,
                         onDownloadPhoto = { ann, ctx, onDone ->
                             viewModel.downloadAnnouncementPhoto(ann, ctx, onDone)
                         },
                         onDownloadVoice = { ann, ctx, onReady ->
                             viewModel.downloadAnnouncementVoice(ann, ctx, onReady)
+                        },
+                        onDownloadWord = { ann, ctx, onDone ->
+                            viewModel.downloadAnnouncementWord(ann, ctx, onDone)
                         },
                         isSyncing = isSyncing,
                         onTestNotification = { viewModel.testInstantNotification(context) },
@@ -786,6 +796,12 @@ fun MainAppContent(
                             viewModel.addAnnouncement(t, m, g, s, n, img, voicePath, voiceDur, ctx)
                         },
                         onUpdateAnnouncement = { id, t, m, g, s, img -> viewModel.updateAnnouncement(id, t, m, g, s, img, context) },
+                        onAddAnnouncementWithWord = { t, m, g, s, n, img, voicePath, voiceDur, wordUri, ctx ->
+                            viewModel.addAnnouncement(t, m, g, s, n, img, voicePath, voiceDur, ctx, wordUri)
+                        },
+                        onUpdateAnnouncementWithWord = { id, t, m, g, s, img, wordUri ->
+                            viewModel.updateAnnouncement(id, t, m, g, s, img, context, wordUri)
+                        },
                         onDeleteAnnouncement = { id -> viewModel.deleteAnnouncement(id) },
                         onAddRule = { t, m, ctx -> viewModel.addRule(t, m, ctx) },
                         onUpdateRule = { id, t, m, ctx -> viewModel.updateRule(id, t, m, ctx) },

@@ -106,6 +106,9 @@ interface SchoolDao {
     @Query("UPDATE announcements SET localVoicePath = :localPath WHERE id = :id")
     suspend fun updateAnnouncementLocalVoice(id: String, localPath: String?)
 
+    @Query("UPDATE announcements SET localWordPath = :localPath WHERE id = :id")
+    suspend fun updateAnnouncementLocalWord(id: String, localPath: String?)
+
     @Query("DELETE FROM announcements WHERE id = :id")
     suspend fun deleteAnnouncementById(id: String)
 

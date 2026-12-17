@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.SchoolDatabase
 import com.example.data.model.SchoolRuleEntity
@@ -33,6 +34,8 @@ import androidx.compose.ui.test.swipeUp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +50,16 @@ class ExampleRobolectricTest {
 
   @get:Rule
   val composeRule = createComposeRule()
+
+  @org.junit.Before
+  fun resetFileProviderCache() {
+    try {
+      val sCacheField = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+      sCacheField.isAccessible = true
+      val cache = sCacheField.get(null) as? MutableMap<*, *>
+      cache?.clear()
+    } catch (_: Exception) {}
+  }
 
   @Test
   fun `read string from context`() {
@@ -2357,6 +2370,236 @@ class ExampleRobolectricTest {
     composeRule.onNodeWithTag("sub_row_0_100").performScrollTo()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sub_row_0_100").assertIsDisplayed()
+  }
+
+  @Test
+  fun migration14To15_preservesExistingAnnouncementsAndAddsWordColumns() {
+    val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+    val dbName = "test_mig_14_15.db"
+    app.deleteDatabase(dbName)
+    val sqliteDb = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(app.getDatabasePath(dbName), null)
+    try {
+      sqliteDb.execSQL(
+        "CREATE TABLE IF NOT EXISTS announcements (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL, imageUrl TEXT, localImagePath TEXT, voiceUrl TEXT, localVoicePath TEXT, voiceDurationSec INTEGER NOT NULL DEFAULT 0, targetGrade TEXT NOT NULL DEFAULT 'all', targetSection TEXT NOT NULL DEFAULT 'all', createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)"
+      )
+      sqliteDb.execSQL(
+        "INSERT INTO announcements (id, title, text, targetGrade, targetSection, createdAt, updatedAt) VALUES ('ann-old', 'የቆየ ማስታወቂያ', 'ዝርዝር', 'all', 'all', 1000, 1000)"
+      )
+      val supportDb = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+        androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(app)
+          .name(dbName)
+          .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(15) {
+            override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {}
+            override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+          })
+          .build()
+      ).writableDatabase
+
+      SchoolDatabase.MIGRATION_14_15.migrate(supportDb)
+
+      supportDb.query("SELECT title, wordDocUrl, wordFileName, wordFileSize, localWordPath FROM announcements WHERE id = 'ann-old'").use { c: Cursor ->
+        assertTrue(c.moveToFirst())
+        assertEquals("የቆየ ማስታወቂያ", c.getString(0))
+        assertNull(c.getString(1))
+        assertNull(c.getString(2))
+        assertNull(c.getString(3))
+        assertNull(c.getString(4))
+      }
+      supportDb.close()
+    } finally {
+      sqliteDb.close()
+      app.deleteDatabase(dbName)
+    }
+  }
+
+  @Test
+  fun announcementWordDoc_chunkedCloudSyncDownloadAndOpenWith() = kotlinx.coroutines.runBlocking {
+    val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+    val server = MockSupabasePostgrestServer()
+    server.start()
+    com.example.data.remote.SupabaseSyncService.baseUrlOverride = server.baseUrl
+
+    try {
+      val sampleFile = java.io.File(app.cacheDir, "Exam_Schedule_2019.docx")
+      val rawBytes = ("PK\u0003\u0004DummyWordDocxPayload_" + "WagSeyum2019_".repeat(3200)).toByteArray()
+      sampleFile.writeBytes(rawBytes)
+      val fileUri = android.net.Uri.fromFile(sampleFile)
+
+      assertTrue(com.example.util.WordDocHelper.isWordDocument(app, fileUri))
+      assertEquals("Exam_Schedule_2019.docx", com.example.util.WordDocHelper.getFileName(app, fileUri))
+
+      val annId = "ann-word-cloud-1"
+      val processed = com.example.util.WordDocHelper.processAndSaveWordDoc(app, fileUri, annId)
+      assertNotNull(processed)
+      assertEquals("Exam_Schedule_2019.docx", processed!!.fileName)
+
+      val entity = com.example.data.model.AnnouncementEntity(
+        id = annId,
+        title = "የፈተና ፕሮግራም (Word)",
+        text = "ፋይሉን አውርደው ይመልከቱ",
+        wordDocUrl = processed.base64Payload,
+        wordFileName = processed.fileName,
+        wordFileSize = processed.fileSizeFormatted
+      )
+
+      var lastPushPct = 0
+      val pushed = com.example.data.remote.SupabaseSyncService.pushAnnouncement(entity) { pct ->
+        lastPushPct = pct
+      }
+      assertTrue(pushed)
+      assertEquals(100, lastPushPct)
+
+      val remoteList = com.example.data.remote.SupabaseSyncService.fetchRemoteAnnouncements()
+      val remoteAnn = remoteList.firstOrNull { it.id == annId }
+      assertNotNull(remoteAnn)
+      assertEquals("CHUNKED_WORD:$annId", remoteAnn!!.wordDocUrl)
+      assertEquals("Exam_Schedule_2019.docx", remoteAnn.wordFileName)
+      assertEquals(processed.fileSizeFormatted, remoteAnn.wordFileSize)
+
+      var downloadedPct = 0
+      val remoteB64 = com.example.data.remote.SupabaseSyncService.fetchRemoteAnnouncementMedia("WORD_$annId") { cur, _ ->
+        downloadedPct = cur
+      }
+      assertNotNull(remoteB64)
+      assertTrue(downloadedPct > 0)
+
+      val decodedBytes = com.example.util.WordDocHelper.decodeBase64ToBytes(remoteB64)
+      assertNotNull(decodedBytes)
+      assertTrue(rawBytes.contentEquals(decodedBytes))
+
+      val savedDoc = java.io.File(
+        com.example.util.WordDocHelper.getAnnouncementDocsDir(app),
+        com.example.util.WordDocHelper.buildSafeDownloadFileName(annId, remoteAnn.wordFileName)
+      )
+      savedDoc.writeBytes(decodedBytes!!)
+
+      val launched = com.example.util.WordDocHelper.openWordWithChooser(
+        context = app,
+        filePath = savedDoc.absolutePath,
+        displayFileName = remoteAnn.wordFileName
+      )
+      assertTrue(launched)
+
+      val startedIntent = org.robolectric.Shadows.shadowOf(app).nextStartedActivity
+      assertNotNull(startedIntent)
+      assertEquals(android.content.Intent.ACTION_CHOOSER, startedIntent.action)
+      @Suppress("DEPRECATION")
+      val targetIntent = startedIntent.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
+      assertNotNull(targetIntent)
+      assertEquals(android.content.Intent.ACTION_VIEW, targetIntent!!.action)
+      assertEquals(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        targetIntent.type
+      )
+      assertTrue((targetIntent.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+      assertTrue(targetIntent.data.toString().endsWith(".docx"))
+    } finally {
+      com.example.data.remote.SupabaseSyncService.baseUrlOverride = null
+      server.stop()
+    }
+  }
+
+  @Test
+  fun announcementWordDocUi_adminPickerAndStudentDownloadOpenWith() {
+    val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+    val localDoc = java.io.File(com.example.util.WordDocHelper.getAnnouncementDocsDir(app), "ann_doc_test_worksheet.docx")
+    localDoc.writeBytes("PK\u0003\u0004WorksheetBytes".toByteArray())
+
+    val initialAnn = com.example.data.model.AnnouncementEntity(
+      id = "word-ui-1",
+      title = "የሒሳብ መልመጃ (Word)",
+      text = "ተማሪዎች ፋይሉን አውርዱ",
+      wordDocUrl = "CHUNKED_WORD:word-ui-1",
+      wordFileName = "Maths_Worksheet.docx",
+      wordFileSize = "48 KB",
+      localWordPath = null
+    )
+    val announcementsState = androidx.compose.runtime.mutableStateOf(listOf(initialAnn))
+    val modeState = androidx.compose.runtime.mutableIntStateOf(0)
+    val dummyStudents = kotlinx.coroutines.flow.MutableStateFlow<List<com.example.data.model.StudentEntity>>(emptyList())
+    var hostContext: Context? = null
+
+    composeRule.setContent {
+      hostContext = androidx.compose.ui.platform.LocalContext.current
+      if (modeState.intValue == 0) {
+        com.example.ui.screens.AdminDashboardScreen(
+          studentsFlow = dummyStudents,
+          studentCount = 0,
+          announcements = announcementsState.value,
+          rules = emptyList(),
+          textbooks = emptyList(),
+          adminCredentials = null,
+          onAddStudent = { _, _, _, _ -> },
+          onUpdateStudent = { _, _, _, _ -> },
+          onDeleteStudent = {},
+          onAddAnnouncement = { _, _, _, _, _, _, _, _, _ -> },
+          onUpdateAnnouncement = { _, _, _, _, _, _ -> },
+          onDeleteAnnouncement = {},
+          onAddRule = { _, _, _ -> },
+          onUpdateRule = { _, _, _, _ -> },
+          onDeleteRule = {},
+          onUploadTextbook = { _, _, _, _, _ -> },
+          onDeleteTextbook = { _, _ -> },
+          onChangeCredentials = { _, _ -> },
+          onRestoreDefaultCredentials = {},
+          onRefreshData = {},
+          onUploadAllToCloud = {},
+          onTestNotification = {},
+          onLogout = {},
+          onBack = {}
+        )
+      } else {
+        com.example.ui.screens.AnnouncementsScreen(
+          announcements = announcementsState.value,
+          onDownloadWord = { ann, _, onDone ->
+            announcementsState.value = listOf(ann.copy(localWordPath = localDoc.absolutePath))
+            com.example.util.UiPerformanceUtils.markFileExists(localDoc.absolutePath, true)
+            onDone(localDoc.absolutePath)
+          },
+          onTestNotification = {},
+          onBack = {}
+        )
+      }
+    }
+
+    // 1. Admin Announcements composer shows Word (.doc, .docx) picker button
+    composeRule.onNodeWithTag("admin_dashboard_screen").performScrollToNode(hasTestTag("admin_action_announcements"))
+    composeRule.onNodeWithTag("admin_action_announcements").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("admin_dashboard_screen").performTouchInput { swipeUp() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("admin_ann_word_picker_btn").performScrollTo().assertIsDisplayed()
+
+    // 2. Student sees filename + Download button, taps Download, and then sees "Open with"
+    modeState.intValue = 1
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("announcement_word_filename_word-ui-1").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Maths_Worksheet.docx").assertIsDisplayed()
+    composeRule.onNodeWithTag("download_word_btn_word-ui-1").performScrollTo().assertIsDisplayed().performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("open_with_word_btn_word-ui-1").performScrollTo().assertIsDisplayed().performClick()
+    composeRule.waitForIdle()
+
+    var resolvedActivity: android.app.Activity? = null
+    var walkCtx: Context? = hostContext
+    while (walkCtx is android.content.ContextWrapper) {
+      if (walkCtx is android.app.Activity) {
+        resolvedActivity = walkCtx
+        break
+      }
+      walkCtx = walkCtx.baseContext
+    }
+
+    val chooserIntent = resolvedActivity?.let {
+      org.robolectric.Shadows.shadowOf(it).nextStartedActivity
+    } ?: org.robolectric.Shadows.shadowOf(app).nextStartedActivity
+    val latestToast = org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
+    assertNotNull(
+      "Expected Open-with chooser intent (hostContext=${hostContext?.javaClass?.name}, resolvedActivity=$resolvedActivity, localDocExists=${localDoc.exists()}, len=${localDoc.length()}, toast=$latestToast)",
+      chooserIntent
+    )
+    assertEquals(android.content.Intent.ACTION_CHOOSER, chooserIntent!!.action)
   }
 }
 

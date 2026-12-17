@@ -195,7 +195,10 @@ object SupabaseSyncService {
         val cleanText: String,
         val imageUrl: String?,
         val voiceUrl: String?,
-        val voiceDurationSec: Int
+        val voiceDurationSec: Int,
+        val wordDocUrl: String? = null,
+        val wordFileName: String? = null,
+        val wordFileSize: String? = null
     )
 
     fun parseAnnouncementPayload(id: String, rawText: String): ParsedAnnouncementPayload {
@@ -204,6 +207,9 @@ object SupabaseSyncService {
         var imageUrl: String? = null
         var voiceUrl: String? = null
         var voiceDurationSec = 0
+        var wordDocUrl: String? = null
+        var wordFileName: String? = null
+        var wordFileSize: String? = null
 
         for (line in lines) {
             when {
@@ -226,6 +232,17 @@ object SupabaseSyncService {
                     val v = line.substring(headerEnd + 1).trim()
                     if (v.isNotBlank()) voiceUrl = v
                 }
+                line.startsWith("[WORD_REF:") && line.endsWith("]") -> {
+                    val jsonBody = line.removePrefix("[WORD_REF:").removeSuffix("]").trim()
+                    wordDocUrl = "CHUNKED_WORD:$id"
+                    try {
+                        val obj = JSONObject(jsonBody)
+                        wordFileName = obj.optString("name").takeIf { it.isNotBlank() } ?: "document.docx"
+                        wordFileSize = obj.optString("size").takeIf { it.isNotBlank() }
+                    } catch (_: Exception) {
+                        wordFileName = "document.docx"
+                    }
+                }
                 else -> cleanLines.add(line)
             }
         }
@@ -243,7 +260,10 @@ object SupabaseSyncService {
             cleanText = cleanText,
             imageUrl = imageUrl,
             voiceUrl = voiceUrl,
-            voiceDurationSec = voiceDurationSec
+            voiceDurationSec = voiceDurationSec,
+            wordDocUrl = wordDocUrl,
+            wordFileName = wordFileName,
+            wordFileSize = wordFileSize
         )
     }
 
@@ -281,6 +301,9 @@ object SupabaseSyncService {
                                 imageUrl = parsed.imageUrl,
                                 voiceUrl = parsed.voiceUrl,
                                 voiceDurationSec = parsed.voiceDurationSec,
+                                wordDocUrl = parsed.wordDocUrl,
+                                wordFileName = parsed.wordFileName,
+                                wordFileSize = parsed.wordFileSize,
                                 targetGrade = obj.optString("target", "all"),
                                 targetSection = obj.optString("section", "all"),
                                 createdAt = System.currentTimeMillis(),
@@ -591,9 +614,11 @@ object SupabaseSyncService {
             val chunkSize = 28_000
             val imgData = announcement.imageUrl?.takeIf { it.isNotBlank() }
             val voiceData = announcement.voiceUrl?.takeIf { it.isNotBlank() }
+            val wordData = announcement.wordDocUrl?.takeIf { it.isNotBlank() }
 
             val needsImgChunkUpload = imgData != null && !imgData.startsWith("CHUNKED_IMG:")
             val needsVoiceChunkUpload = voiceData != null && !voiceData.startsWith("CHUNKED_VOICE:")
+            val needsWordChunkUpload = wordData != null && !wordData.startsWith("CHUNKED_WORD:")
 
             val imgChunks = if (needsImgChunkUpload) {
                 imgData!!.chunked(chunkSize)
@@ -603,7 +628,11 @@ object SupabaseSyncService {
                 voiceData!!.chunked(chunkSize)
             } else emptyList()
 
-            val totalUnits = (imgChunks.size + voiceChunks.size + 1).coerceAtLeast(1)
+            val wordChunks = if (needsWordChunkUpload) {
+                wordData!!.chunked(chunkSize)
+            } else emptyList()
+
+            val totalUnits = (imgChunks.size + voiceChunks.size + wordChunks.size + 1).coerceAtLeast(1)
             var completedUnits = 0
 
             if (needsImgChunkUpload) {
@@ -662,6 +691,34 @@ object SupabaseSyncService {
                 }
             }
 
+            if (needsWordChunkUpload) {
+                deleteMediaChunksSync("WORD_${announcement.id}")
+                for ((i, chunk) in wordChunks.withIndex()) {
+                    val chunkJson = JSONObject().apply {
+                        put("id", "annwrd_${announcement.id}_${String.format(Locale.US, "%04d", i)}")
+                        put("title", "[ANN_WORD_$i]")
+                        put("text", chunk)
+                        put("target", "WORD_${announcement.id}")
+                        put("section", "ANN_MEDIA_CHUNK")
+                    }
+                    val req = Request.Builder()
+                        .url(apiUrl("/announcements"))
+                        .header("apikey", API_KEY)
+                        .header("Authorization", "Bearer $API_KEY")
+                        .header("Prefer", "resolution=merge-duplicates")
+                        .post(chunkJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+                        .build()
+                    var ok = false
+                    for (attempt in 1..2) {
+                        ok = downloadClient.newCall(req).execute().use { it.isSuccessful }
+                        if (ok) break
+                    }
+                    if (!ok) return@withContext false
+                    completedUnits++
+                    onProgress?.invoke(((completedUnits.toFloat() / totalUnits) * 85f + 10f).toInt().coerceIn(10, 95))
+                }
+            }
+
             val payloadParts = mutableListOf<String>()
             if (announcement.text.isNotBlank()) {
                 payloadParts.add(announcement.text.trim())
@@ -671,6 +728,13 @@ object SupabaseSyncService {
             }
             if (voiceData != null) {
                 payloadParts.add("[VOICE_REF:${announcement.voiceDurationSec}]")
+            }
+            if (wordData != null) {
+                val wordMeta = JSONObject().apply {
+                    put("name", announcement.wordFileName?.takeIf { it.isNotBlank() } ?: "document.docx")
+                    put("size", announcement.wordFileSize?.takeIf { it.isNotBlank() } ?: "")
+                }
+                payloadParts.add("[WORD_REF:$wordMeta]")
             }
 
             val json = JSONObject().apply {
@@ -704,6 +768,7 @@ object SupabaseSyncService {
     suspend fun deleteRemoteAnnouncement(id: String): Boolean = withContext(Dispatchers.IO) {
         deleteMediaChunksSync("IMG_$id")
         deleteMediaChunksSync("VOICE_$id")
+        deleteMediaChunksSync("WORD_$id")
         val request = Request.Builder()
             .url(apiUrl("/announcements?id=eq.$id"))
             .header("apikey", API_KEY)
@@ -1747,23 +1812,34 @@ object SupabaseSyncService {
                     val existing = existingById[remote.id]
                     val preservedImg = existing?.localImagePath?.takeIf { File(it).exists() }
                     val preservedVoice = existing?.localVoicePath?.takeIf { File(it).exists() }
+                    val preservedWord = existing?.localWordPath?.takeIf { File(it).exists() }
                     val effectiveImageUrl = remote.imageUrl ?: existing?.imageUrl
                     val effectiveVoiceUrl = remote.voiceUrl ?: existing?.voiceUrl
                     val effectiveVoiceDur = if (remote.voiceDurationSec > 0) remote.voiceDurationSec else (existing?.voiceDurationSec ?: 0)
+                    val effectiveWordUrl = remote.wordDocUrl ?: existing?.wordDocUrl
+                    val effectiveWordName = remote.wordFileName ?: existing?.wordFileName
+                    val effectiveWordSize = remote.wordFileSize ?: existing?.wordFileSize
                     val contentUnchanged = existing != null &&
                         existing.title == remote.title &&
                         existing.text == remote.text &&
                         existing.imageUrl == effectiveImageUrl &&
                         existing.voiceUrl == effectiveVoiceUrl &&
                         existing.voiceDurationSec == effectiveVoiceDur &&
+                        existing.wordDocUrl == effectiveWordUrl &&
+                        existing.wordFileName == effectiveWordName &&
+                        existing.wordFileSize == effectiveWordSize &&
                         existing.targetGrade == remote.targetGrade &&
                         existing.targetSection == remote.targetSection
                     remote.copy(
                         localImagePath = preservedImg,
                         localVoicePath = preservedVoice,
+                        localWordPath = preservedWord,
                         imageUrl = effectiveImageUrl,
                         voiceUrl = effectiveVoiceUrl,
                         voiceDurationSec = effectiveVoiceDur,
+                        wordDocUrl = effectiveWordUrl,
+                        wordFileName = effectiveWordName,
+                        wordFileSize = effectiveWordSize,
                         createdAt = existing?.createdAt ?: remote.createdAt,
                         updatedAt = if (contentUnchanged) existing!!.updatedAt else remote.updatedAt
                     )
@@ -2140,7 +2216,11 @@ object SupabaseSyncService {
                 for (ann in regularAnnouncements.take(3)) {
                     val hasVoice = !ann.voiceUrl.isNullOrBlank()
                     val hasImg = !ann.imageUrl.isNullOrBlank()
+                    val hasWord = !ann.wordDocUrl.isNullOrBlank()
+                    val wordLabel = ann.wordFileName?.takeIf { it.isNotBlank() } ?: "Word ፋይል"
                     val notifMessage = when {
+                        hasWord && ann.text.isNotBlank() -> "📄 $wordLabel — ${ann.text}"
+                        hasWord -> "📄 $wordLabel አዲስ የWord ፋይል ተልኳል! አውርደው ይክፈቱ።"
                         hasVoice && hasImg && ann.text.isNotBlank() -> "🎙️📷 ${ann.text}"
                         hasVoice && ann.text.isNotBlank() -> "🎙️ የድምፅ መልዕክት፦ ${ann.text}"
                         hasImg && ann.text.isNotBlank() -> "📷 ፎቶ፦ ${ann.text}"
