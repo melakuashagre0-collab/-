@@ -98,24 +98,22 @@ fun SubjectGradeSpreadsheetTable(
 
     var activeCellKey by remember { mutableStateOf<String?>(null) }
     val rowHeight = d(48f).coerceAtLeast(40.dp)
-    val colIndexW = 42f
-    val colNameW = 172f
-    val colSexW = 54f
-    val colAgeW = 54f
-    val colT1W = 58f
-    val colT2W = 58f
-    val colGrpW = 64f
-    val colT3W = 60f
-    val colT4W = 60f
-    val col40W = 62f
-    val col60W = 62f
-    val col100W = 68f
-    val colDelW = if (editable) 48f else 0f
-    val totalTableWidth = d(
-        colIndexW + colNameW + colSexW + colAgeW +
-            colT1W + colT2W + colGrpW + colT3W + colT4W +
-            col40W + col60W + col100W + colDelW
-    )
+    val headerHeight = d(44f).coerceAtLeast(44.dp)
+    val wIndex = d(42f)
+    val wName = d(172f)
+    val wSex = d(54f)
+    val wAge = d(54f)
+    val wT1 = d(58f)
+    val wT2 = d(58f)
+    val wGrp = d(64f)
+    val wT3 = d(60f)
+    val wT4 = d(60f)
+    val w40 = d(62f)
+    val w60 = d(62f)
+    val w100 = d(68f)
+    val wDel = if (editable) d(48f).coerceAtLeast(48.dp) else 0.dp
+    val totalTableWidth = wIndex + wName + wSex + wAge + wT1 + wT2 + wGrp + wT3 + wT4 + w40 + w60 + w100 + wDel
+    val headerDivider = Color.White.copy(alpha = 0.28f)
 
     Surface(
         shape = if (isFullScreen) RoundedCornerShape(0.dp) else RoundedCornerShape(12.dp),
@@ -129,28 +127,28 @@ fun SubjectGradeSpreadsheetTable(
                 .horizontalScroll(hScroll)
                 .padding(end = 8.dp)
         ) {
-            // Sticky Header Row
+            // Sticky Header Row with straight vertical borders matching body cells
             Row(
                 modifier = Modifier
                     .width(totalTableWidth)
-                    .background(headerBg)
-                    .padding(vertical = d(8f)),
+                    .height(headerHeight)
+                    .background(headerBg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TableHeaderCell("ተ.ቁ", d(colIndexW), s(11f), TextAlign.Center)
-                TableHeaderCell("የተማሪ ስም (Name)", d(colNameW), s(11f), TextAlign.Start)
-                TableHeaderCell("ጾታ", d(colSexW), s(11f), TextAlign.Center)
-                TableHeaderCell("ዕድሜ", d(colAgeW), s(11f), TextAlign.Center)
-                TableHeaderCell("T1 /5", d(colT1W), s(11f), TextAlign.Center)
-                TableHeaderCell("T2 /5", d(colT2W), s(11f), TextAlign.Center)
-                TableHeaderCell("Grp /10", d(colGrpW), s(11f), TextAlign.Center)
-                TableHeaderCell("T3 /10", d(colT3W), s(11f), TextAlign.Center)
-                TableHeaderCell("T4 /10", d(colT4W), s(11f), TextAlign.Center)
-                TableHeaderCell("40%", d(col40W), s(11f), TextAlign.Center)
-                TableHeaderCell("60%", d(col60W), s(11f), TextAlign.Center)
-                TableHeaderCell("100%", d(col100W), s(11f), TextAlign.Center)
+                TableHeaderCell("ተ.ቁ", wIndex, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("የተማሪ ስም (Name)", wName, s(11f), TextAlign.Start, headerDivider)
+                TableHeaderCell("ጾታ", wSex, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("ዕድሜ", wAge, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("T1 /5", wT1, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("T2 /5", wT2, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("Grp /10", wGrp, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("T3 /10", wT3, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("T4 /10", wT4, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("40%", w40, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("60%", w60, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("100%", w100, s(11f), TextAlign.Center, headerDivider)
                 if (editable) {
-                    TableHeaderCell("", d(colDelW), s(11f), TextAlign.Center)
+                    TableHeaderCell("", wDel, s(11f), TextAlign.Center, headerDivider)
                 }
             }
 
@@ -189,10 +187,13 @@ fun SubjectGradeSpreadsheetTable(
                             index = index,
                             row = row,
                             editable = editable,
+                            isDark = isDark,
                             bg = if (index % 2 == 0) rowEvenBg else rowOddBg,
                             gridBorder = gridBorder,
                             summaryBg = summaryBg,
                             rowHeight = rowHeight,
+                            totalTableWidth = totalTableWidth,
+                            wDel = wDel,
                             zoomScale = safeZoom,
                             activeCellKey = activeCellKey,
                             onActivateCell = { key ->
@@ -226,10 +227,13 @@ private fun SubjectStudentRowItem(
     index: Int,
     row: SubjectStudentRow,
     editable: Boolean,
+    isDark: Boolean,
     bg: Color,
     gridBorder: Color,
     summaryBg: Color,
     rowHeight: Dp,
+    totalTableWidth: Dp,
+    wDel: Dp,
     zoomScale: Float,
     activeCellKey: String?,
     onActivateCell: (String) -> Unit,
@@ -242,6 +246,7 @@ private fun SubjectStudentRowItem(
 
     Row(
         modifier = Modifier
+            .width(totalTableWidth)
             .background(bg)
             .border(0.5.dp, gridBorder.copy(alpha = 0.7f)),
         verticalAlignment = Alignment.CenterVertically
@@ -442,7 +447,11 @@ private fun SubjectStudentRowItem(
                 text = row.total100.ifBlank { "-" },
                 fontSize = s(12f),
                 fontWeight = FontWeight.ExtraBold,
-                color = if (row.total100.isNotBlank()) Color(0xFF059669) else SchoolMuted,
+                color = when {
+                    row.total100.isBlank() -> SchoolMuted
+                    isDark -> Color(0xFF34D399)
+                    else -> Color(0xFF047857)
+                },
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -453,7 +462,7 @@ private fun SubjectStudentRowItem(
         if (editable) {
             Box(
                 modifier = Modifier
-                    .width(d(48f))
+                    .width(wDel)
                     .height(rowHeight),
                 contentAlignment = Alignment.Center
             ) {
@@ -497,14 +506,31 @@ fun HomeroomArchiveSpreadsheetTable(
 
     val hScroll = rememberScrollState()
     val headerBg = if (isDark) Color(0xFF065F46) else Color(0xFF059669)
+    val summaryHeaderTint = Color(0xFF0F172A).copy(alpha = 0.24f)
+    val headerDivider = Color.White.copy(alpha = 0.28f)
     val rowEvenBg = if (isDark) Color(0xFF0F172A) else Color.White
     val rowOddBg = if (isDark) Color(0xFF1E293B).copy(alpha = 0.65f) else Color(0xFFF8FAFC)
     val gridBorder = if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1)
-    val summaryBg = if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.35f) else Color(0xFFEFF6FF)
+
+    // Distinct high-contrast non-blue backgrounds & crisp text for Total, Avg, Rank (visible in both Light & Dark themes)
+    val totalBg = if (isDark) Color(0xFF3F2E18) else Color(0xFFFEF3C7)
+    val totalTextColor = if (isDark) Color(0xFFFDE68A) else Color(0xFF92400E)
+    val avgBg = if (isDark) Color(0xFF133A2E) else Color(0xFFDCFCE7)
+    val avgTextColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46)
+    val rankBg = if (isDark) Color(0xFF3B214A) else Color(0xFFF3E8FF)
+    val rankTextColor = if (isDark) Color.White else Color(0xFF5B21B6)
 
     var activeCellKey by remember { mutableStateOf<String?>(null) }
     val rowHeight = d(48f).coerceAtLeast(40.dp)
-    val totalTableWidth = d(42f + 172f + (subjects.size * 94f) + 72f + 64f + 56f + if (editable) 48f else 0f)
+    val headerHeight = d(48f).coerceAtLeast(48.dp)
+    val wIndex = d(42f)
+    val wName = d(172f)
+    val wSubj = d(120f)
+    val wTotal = d(76f)
+    val wAvg = d(68f)
+    val wRank = d(60f)
+    val wDel = if (editable) d(48f).coerceAtLeast(48.dp) else 0.dp
+    val totalTableWidth = wIndex + wName + (wSubj * subjects.size) + wTotal + wAvg + wRank + wDel
 
     Surface(
         shape = if (isFullScreen) RoundedCornerShape(0.dp) else RoundedCornerShape(12.dp),
@@ -521,52 +547,62 @@ fun HomeroomArchiveSpreadsheetTable(
             Row(
                 modifier = Modifier
                     .width(totalTableWidth)
-                    .background(headerBg)
-                    .padding(vertical = d(8f)),
+                    .height(headerHeight)
+                    .background(headerBg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TableHeaderCell("ተ.ቁ", d(42f), s(11f), TextAlign.Center)
-                TableHeaderCell("የተማሪ ስም (Student)", d(172f), s(11f), TextAlign.Start)
+                TableHeaderCell("ተ.ቁ", wIndex, s(11f), TextAlign.Center, headerDivider)
+                TableHeaderCell("የተማሪ ስም (Student)", wName, s(11f), TextAlign.Start, headerDivider)
                 subjects.forEach { subject ->
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .width(d(94f))
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                            .width(wSubj)
+                            .fillMaxHeight()
+                            .border(0.5.dp, headerDivider)
+                            .testTag("hr_subj_header_$subject")
                     ) {
                         Text(
                             text = subject,
-                            fontSize = s(11f),
-                            fontWeight = FontWeight.Bold,
+                            fontSize = s(10.5f),
+                            fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 6.dp,
+                                    end = if (editable && subjects.size > 1) 24.dp else 6.dp
+                                )
                         )
                         if (editable && subjects.size > 1) {
-                            Spacer(modifier = Modifier.width(3.dp))
                             Box(
                                 modifier = Modifier
+                                    .align(Alignment.CenterEnd)
                                     .minimumInteractiveComponentSize()
-                                    .clickable { onRemoveSubject(subject) },
-                                contentAlignment = Alignment.Center
+                                    .clickable { onRemoveSubject(subject) }
+                                    .testTag("hr_remove_subj_$subject"),
+                                contentAlignment = Alignment.CenterEnd
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Remove $subject",
-                                    tint = Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(d(14f))
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .size(d(14f))
                                 )
                             }
                         }
                     }
                 }
-                TableHeaderCell("Total", d(72f), s(11f), TextAlign.Center)
-                TableHeaderCell("Avg", d(64f), s(11f), TextAlign.Center)
-                TableHeaderCell("Rank", d(56f), s(11f), TextAlign.Center)
+                TableHeaderCell("Total", wTotal, s(11f), TextAlign.Center, headerDivider, summaryHeaderTint)
+                TableHeaderCell("Avg", wAvg, s(11f), TextAlign.Center, headerDivider, summaryHeaderTint)
+                TableHeaderCell("Rank", wRank, s(11f), TextAlign.Center, headerDivider, summaryHeaderTint)
                 if (editable) {
-                    TableHeaderCell("", d(48f), s(11f), TextAlign.Center)
+                    TableHeaderCell("", wDel, s(11f), TextAlign.Center, headerDivider)
                 }
             }
 
@@ -608,8 +644,21 @@ fun HomeroomArchiveSpreadsheetTable(
                             editable = editable,
                             bg = if (index % 2 == 0) rowEvenBg else rowOddBg,
                             gridBorder = gridBorder,
-                            summaryBg = summaryBg,
+                            totalBg = totalBg,
+                            totalTextColor = totalTextColor,
+                            avgBg = avgBg,
+                            avgTextColor = avgTextColor,
+                            rankBg = rankBg,
+                            rankTextColor = rankTextColor,
                             rowHeight = rowHeight,
+                            totalTableWidth = totalTableWidth,
+                            wIndex = wIndex,
+                            wName = wName,
+                            wSubj = wSubj,
+                            wTotal = wTotal,
+                            wAvg = wAvg,
+                            wRank = wRank,
+                            wDel = wDel,
                             zoomScale = safeZoom,
                             activeCellKey = activeCellKey,
                             onActivateCell = { key ->
@@ -646,8 +695,21 @@ private fun HomeroomArchiveRowItem(
     editable: Boolean,
     bg: Color,
     gridBorder: Color,
-    summaryBg: Color,
+    totalBg: Color,
+    totalTextColor: Color,
+    avgBg: Color,
+    avgTextColor: Color,
+    rankBg: Color,
+    rankTextColor: Color,
     rowHeight: Dp,
+    totalTableWidth: Dp,
+    wIndex: Dp,
+    wName: Dp,
+    wSubj: Dp,
+    wTotal: Dp,
+    wAvg: Dp,
+    wRank: Dp,
+    wDel: Dp,
     zoomScale: Float,
     activeCellKey: String?,
     onActivateCell: (String) -> Unit,
@@ -660,11 +722,12 @@ private fun HomeroomArchiveRowItem(
 
     Row(
         modifier = Modifier
+            .width(totalTableWidth)
             .background(bg)
             .border(0.5.dp, gridBorder.copy(alpha = 0.7f)),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TableCellBox(d(42f), rowHeight, gridBorder) {
+        TableCellBox(wIndex, rowHeight, gridBorder) {
             Text(
                 text = "${index + 1}",
                 fontSize = s(11f),
@@ -679,7 +742,7 @@ private fun HomeroomArchiveRowItem(
             cellKey = "${row.id}_name",
             isActive = editable && activeCellKey == "${row.id}_name",
             value = row.studentName,
-            width = d(172f),
+            width = wName,
             height = rowHeight,
             fontSize = s(12f),
             gridBorder = gridBorder,
@@ -700,7 +763,7 @@ private fun HomeroomArchiveRowItem(
                 cellKey = cKey,
                 isActive = editable && activeCellKey == cKey,
                 value = scoreVal,
-                width = d(94f),
+                width = wSubj,
                 height = rowHeight,
                 fontSize = s(12f),
                 gridBorder = gridBorder,
@@ -718,25 +781,29 @@ private fun HomeroomArchiveRowItem(
             )
         }
 
-        TableCellBox(d(72f), rowHeight, gridBorder, bgHighlight = summaryBg) {
+        TableCellBox(wTotal, rowHeight, gridBorder, bgHighlight = totalBg) {
             Text(
                 text = row.totalScore.ifBlank { "-" },
                 fontSize = s(12f),
                 fontWeight = FontWeight.ExtraBold,
-                color = SchoolPrimary,
+                color = if (row.totalScore.isNotBlank()) totalTextColor else SchoolMuted,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("hr_row_${index}_total")
             )
         }
 
-        TableCellBox(d(64f), rowHeight, gridBorder, bgHighlight = summaryBg) {
+        TableCellBox(wAvg, rowHeight, gridBorder, bgHighlight = avgBg) {
             Text(
                 text = row.averageScore.ifBlank { "-" },
                 fontSize = s(12f),
-                fontWeight = FontWeight.Bold,
-                color = SchoolPrimary,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (row.averageScore.isNotBlank()) avgTextColor else SchoolMuted,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("hr_row_${index}_avg")
             )
         }
 
@@ -744,7 +811,7 @@ private fun HomeroomArchiveRowItem(
             cellKey = "${row.id}_rank",
             isActive = editable && activeCellKey == "${row.id}_rank",
             value = row.rank,
-            width = d(56f),
+            width = wRank,
             height = rowHeight,
             fontSize = s(12f),
             gridBorder = gridBorder,
@@ -753,7 +820,9 @@ private fun HomeroomArchiveRowItem(
             textAlign = TextAlign.Center,
             keyboardType = KeyboardType.Number,
             isBold = true,
-            bgHighlight = summaryBg,
+            bgHighlight = rankBg,
+            valueTextColor = rankTextColor,
+            testTag = "hr_row_${index}_rank",
             onActivate = { onActivateCell("${row.id}_rank") },
             onDeactivate = onDeactivateCell,
             onValueChange = { v -> onRowChange(index, row.copy(rank = v.take(4))) }
@@ -762,7 +831,7 @@ private fun HomeroomArchiveRowItem(
         if (editable) {
             Box(
                 modifier = Modifier
-                    .width(d(48f))
+                    .width(wDel)
                     .height(rowHeight),
                 contentAlignment = Alignment.Center
             ) {
@@ -787,20 +856,30 @@ private fun TableHeaderCell(
     text: String,
     width: Dp,
     fontSize: TextUnit,
-    align: TextAlign
+    align: TextAlign,
+    borderColor: Color = Color.White.copy(alpha = 0.28f),
+    bgTint: Color = Color.Transparent
 ) {
-    Text(
-        text = text,
-        fontSize = fontSize,
-        fontWeight = FontWeight.ExtraBold,
-        color = Color.White,
-        textAlign = align,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    Box(
         modifier = Modifier
             .width(width)
-            .padding(horizontal = 4.dp)
-    )
+            .fillMaxHeight()
+            .background(bgTint)
+            .border(0.5.dp, borderColor)
+            .padding(horizontal = 4.dp),
+        contentAlignment = if (align == TextAlign.Start) Alignment.CenterStart else Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = fontSize,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+            textAlign = align,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 @Composable
@@ -839,12 +918,13 @@ private fun TapToEditTableCell(
     keyboardType: KeyboardType,
     isBold: Boolean = false,
     bgHighlight: Color = Color.Transparent,
+    valueTextColor: Color? = null,
     testTag: String? = null,
     onActivate: () -> Unit,
     onDeactivate: () -> Unit,
     onValueChange: (String) -> Unit
 ) {
-    val textColor = MaterialTheme.colorScheme.onSurface
+    val textColor = valueTextColor ?: MaterialTheme.colorScheme.onSurface
     val borderColor = if (isActive) SchoolPrimary else gridBorder.copy(alpha = 0.55f)
     val borderWidth = if (isActive) 1.5.dp else 0.5.dp
 
@@ -900,7 +980,7 @@ private fun TapToEditTableCell(
                             Text(
                                 text = placeholder,
                                 fontSize = fontSize * 0.9f,
-                                color = SchoolMuted.copy(alpha = 0.55f),
+                                color = SchoolMuted.copy(alpha = 0.65f),
                                 textAlign = textAlign,
                                 maxLines = 1,
                                 modifier = Modifier.fillMaxWidth()
@@ -913,7 +993,7 @@ private fun TapToEditTableCell(
         } else {
             val shown = if (editable) value.ifEmpty { placeholder } else value.ifBlank { "-" }
             val shownColor = when {
-                editable && value.isEmpty() -> SchoolMuted.copy(alpha = 0.55f)
+                editable && value.isEmpty() -> SchoolMuted.copy(alpha = 0.65f)
                 value.isNotBlank() -> textColor
                 else -> SchoolMuted
             }

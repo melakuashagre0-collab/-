@@ -2601,6 +2601,87 @@ class ExampleRobolectricTest {
     )
     assertEquals(android.content.Intent.ACTION_CHOOSER, chooserIntent!!.action)
   }
+
+  @Test
+  fun homeroomArchiveSpreadsheet_alignedSubjectHeaders_andVisibleTotalAvgRankInLightAndDark() {
+    val subjects = listOf("Physics", "Mathematics", "Biology", "Citizenship")
+    val rows = listOf(
+      com.example.data.local.HomeroomArchiveRow(
+        id = "hr-align-1",
+        rowNo = 1,
+        studentName = "አበበ ከበደ",
+        scores = mapOf(
+          "Physics" to "92",
+          "Mathematics" to "88",
+          "Biology" to "90",
+          "Citizenship" to "94"
+        ),
+        totalScore = "364",
+        averageScore = "91",
+        rank = "1"
+      )
+    )
+    val darkState = androidx.compose.runtime.mutableStateOf(true)
+    composeRule.setContent {
+      com.example.ui.theme.MyApplicationTheme(darkTheme = darkState.value) {
+        androidx.compose.foundation.layout.Box(
+          modifier = androidx.compose.ui.Modifier.size(width = 411.dp, height = 640.dp)
+        ) {
+          com.example.ui.components.HomeroomArchiveSpreadsheetTable(
+            subjects = subjects,
+            rows = rows,
+            editable = true,
+            isFullScreen = false
+          )
+        }
+      }
+    }
+
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hr_subj_header_Physics").performScrollTo()
+    val phyBox = composeRule.onNodeWithTag("hr_subj_header_Physics").getBoundsInRoot()
+    val phyBounds = composeRule.onNodeWithText("Physics").getBoundsInRoot()
+
+    composeRule.onNodeWithTag("hr_subj_header_Mathematics").performScrollTo()
+    val mathBox = composeRule.onNodeWithTag("hr_subj_header_Mathematics").getBoundsInRoot()
+    val mathBounds = composeRule.onNodeWithText("Mathematics").getBoundsInRoot()
+
+    assertTrue(
+      "Expected Physics and Mathematics header boxes equal height/width (phyW=${phyBox.right - phyBox.left}, mathW=${mathBox.right - mathBox.left})",
+      kotlin.math.abs((phyBox.right.value - phyBox.left.value) - (mathBox.right.value - mathBox.left.value)) <= 1f &&
+        kotlin.math.abs(phyBox.top.value - mathBox.top.value) <= 1f &&
+        kotlin.math.abs(phyBox.bottom.value - mathBox.bottom.value) <= 1f
+    )
+    // Subject headers share identical top/bottom vertical alignment (single straight line, no multi-line wobble)
+    assertTrue(
+      "Expected Physics and Mathematics headers vertically aligned (phyTop=${phyBounds.top}, mathTop=${mathBounds.top})",
+      kotlin.math.abs(phyBounds.top.value - mathBounds.top.value) <= 2f
+    )
+    assertTrue(
+      "Expected Physics and Mathematics headers equal bottom (phyBottom=${phyBounds.bottom}, mathBottom=${mathBounds.bottom})",
+      kotlin.math.abs(phyBounds.bottom.value - mathBounds.bottom.value) <= 2f
+    )
+
+    // Scroll right via sticky header (child of horizontalScroll) to Total, Avg, Rank and verify display in Dark Mode
+    composeRule.onNodeWithText("Total").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Avg").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Rank").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("hr_row_0_total").assertIsDisplayed()
+    composeRule.onNodeWithTag("hr_row_0_avg").assertIsDisplayed()
+    composeRule.onNodeWithTag("hr_row_0_rank").assertIsDisplayed()
+    composeRule.onNodeWithText("364").assertIsDisplayed()
+    composeRule.onNodeWithText("91").assertIsDisplayed()
+
+    // Switch to Light Mode and confirm Total, Avg, Rank remain displayed cleanly
+    darkState.value = false
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Total").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Avg").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Rank").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("hr_row_0_total").assertIsDisplayed()
+    composeRule.onNodeWithTag("hr_row_0_avg").assertIsDisplayed()
+    composeRule.onNodeWithTag("hr_row_0_rank").assertIsDisplayed()
+  }
 }
 
 private class MockSupabasePostgrestServer {
